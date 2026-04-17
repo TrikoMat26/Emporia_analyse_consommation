@@ -1,0 +1,2198 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Emporia Energy Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.4.3/echarts.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a;
+            color: #f8fafc;
+            line-height: 1.6;
+        }
+        .glass {
+            background: rgba(30, 41, 59, 0.7);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .chart-container {
+            height: 500px;
+            width: 100%;
+        }
+        .drop-zone {
+            transition: all 0.3s ease;
+            border: 2px dashed rgba(255, 255, 255, 0.2);
+        }
+        .drop-zone.dragover {
+            background: rgba(59, 130, 246, 0.1);
+            border-color: #3b82f6;
+        }
+        #timeline-chart {
+            transition: border-color 0.3s ease;
+            border: 1px solid transparent;
+            border-radius: 1rem;
+        }
+        #timeline-chart:hover {
+            border-color: rgba(59, 130, 246, 0.5);
+        }
+        .stats-table th { cursor: pointer; user-select: none; }
+        .stats-table th:hover { color: #93c5fd; }
+        .sort-arrow { font-size: 10px; margin-left: 4px; opacity: 0.5; }
+        .sort-arrow.active { opacity: 1; color: #3b82f6; }
+        .fullscreen-chart { background: #0f172a; padding: 1rem; }
+        @media (max-width: 768px) {
+            .chart-container { height: 300px; }
+            .pills-scroll { overflow-x: auto; flex-wrap: nowrap !important; }
+            .pills-scroll::-webkit-scrollbar { height: 4px; }
+            .pills-scroll::-webkit-scrollbar-thumb { background: #475569; border-radius: 2px; }
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .animate-spin { animation: spin 1s linear infinite; }
+    </style>
+</head>
+<body class="min-h-screen p-4 md:p-8">
+    <div class="max-w-7xl mx-auto space-y-8">
+        <!-- Header -->
+        <header class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+                <h1 class="text-3xl font-bold bg-gradient-to-r from-blue-400 to-emerald-400 bg-clip-text text-transparent">
+                    Tableau de Bord Emporia
+                </h1>
+                <p class="text-slate-400 mt-1">Analyse de la consommation et production électrique</p>
+            </div>
+            <div class="flex items-center gap-3">
+                <div id="file-info" class="hidden glass rounded-xl px-4 py-2 flex items-center gap-3">
+                    <i data-lucide="file-text" class="text-blue-400"></i>
+                    <span id="filename" class="text-sm font-medium"></span>
+                </div>
+                <button onclick="toggleHelp()" class="glass rounded-xl px-3 py-2 text-slate-400 hover:text-blue-400 transition" title="Raccourcis clavier">
+                    <i data-lucide="help-circle" class="w-5 h-5"></i>
+                </button>
+            </div>
+        </header>
+
+        <!-- Help Overlay -->
+        <div id="help-overlay" class="hidden fixed inset-0 bg-slate-900/80 flex items-center justify-center z-50" onclick="toggleHelp()">
+            <div class="glass rounded-3xl p-8 max-w-md w-full mx-4 space-y-4" onclick="event.stopPropagation()">
+                <h2 class="text-xl font-bold mb-4">Raccourcis Clavier</h2>
+                <p class="text-sm text-slate-400 mb-4">Survolez le graphique principal puis utilisez :</p>
+                <div class="space-y-3 text-sm">
+                    <div class="flex justify-between"><span class="text-slate-300">← →</span><span class="text-slate-400">Déplacer la vue</span></div>
+                    <div class="flex justify-between"><span class="text-slate-300">Shift + ← →</span><span class="text-slate-400">Sauter d'une vue complète</span></div>
+                    <div class="flex justify-between"><span class="text-slate-300">↑ ↓</span><span class="text-slate-400">Zoomer / Dézoomer</span></div>
+                    <div class="flex justify-between"><span class="text-slate-300">Entrée</span><span class="text-slate-400">Isoler le circuit survolé</span></div>
+                    <div class="flex justify-between"><span class="text-slate-300">?</span><span class="text-slate-400">Ouvrir/fermer cette aide</span></div>
+                </div>
+                <button onclick="toggleHelp()" class="mt-6 w-full bg-slate-700 hover:bg-slate-600 text-white py-2 rounded-xl transition text-sm">Fermer</button>
+            </div>
+        </div>
+
+        <!-- Hover Info Panel (fixed right side, outside charts) -->
+        <div id="hover-panel" class="hidden" style="position:fixed;width:340px;max-height:80vh;overflow-y:auto;z-index:9999;background:rgba(10,18,35,0.97);border:1px solid rgba(255,255,255,0.12);border-radius:1rem;padding:12px;backdrop-filter:blur(16px);color:#f8fafc;font-size:12px;box-shadow:0 8px 32px rgba(0,0,0,0.5);"></div>
+
+        <!-- Loading Overlay -->
+        <div id="loading-overlay" class="hidden fixed inset-0 bg-slate-900/80 flex items-center justify-center z-50">
+            <div class="glass rounded-2xl p-8 text-center">
+                <div class="animate-spin w-8 h-8 border-2 border-blue-400 border-t-transparent rounded-full mx-auto mb-4"></div>
+                <p class="text-slate-300">Analyse du fichier en cours...</p>
+            </div>
+        </div>
+
+        <!-- Drop Zone -->
+        <div id="upload-zone" class="drop-zone glass rounded-3xl p-12 text-center flex flex-col items-center justify-center cursor-pointer">
+            <div class="bg-blue-500/10 p-4 rounded-full mb-6">
+                <i data-lucide="upload-cloud" class="w-12 h-12 text-blue-400"></i>
+            </div>
+            <h2 class="text-xl font-semibold mb-2">Déposez votre fichier CSV ici</h2>
+            <p class="text-slate-400 mb-6 max-w-sm">Glissez-déposez un fichier 1MIN, 1H ou 1DAY exporté de l'application Emporia.</p>
+            <input type="file" id="file-input" class="hidden" accept=".csv">
+            <button onclick="document.getElementById('file-input').click()" class="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded-xl font-medium transition-colors">
+                Sélectionner un fichier
+            </button>
+        </div>
+
+        <!-- Dashboard Content (Hidden initially) -->
+        <div id="dashboard-content" class="hidden space-y-8">
+            <!-- Stats -->
+            <div id="j1-stats-banner" class="hidden flex items-center gap-2 px-3 py-2 bg-orange-500/10 border border-orange-500/30 rounded-xl text-xs text-orange-300">
+                <i data-lucide="calendar-minus" class="w-3.5 h-3.5 flex-shrink-0"></i>
+                Statistiques affichées pour <b class="font-semibold ml-1">J-1</b>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 md:gap-6">
+                <div class="glass p-4 md:p-6 rounded-2xl">
+                    <div class="flex items-center gap-3 mb-3">
+                        <div class="p-2 md:p-3 bg-blue-500/10 rounded-xl">
+                            <i data-lucide="zap" class="text-blue-400 w-5 h-5"></i>
+                        </div>
+                        <span class="text-slate-400 font-medium text-xs md:text-sm">Consommation Totale</span>
+                    </div>
+                    <div class="flex items-baseline gap-2">
+                        <span id="total-cons" class="text-2xl md:text-3xl font-bold">0.00</span>
+                        <span id="cons-unit" class="text-slate-400 font-medium text-sm md:text-lg">kWh</span>
+                    </div>
+                </div>
+                <div class="glass p-4 md:p-6 rounded-2xl">
+                    <div class="flex items-center gap-3 mb-3">
+                        <div class="p-2 md:p-3 bg-red-500/10 rounded-xl">
+                            <i data-lucide="trending-up" class="text-red-400 w-5 h-5"></i>
+                        </div>
+                        <span class="text-slate-400 font-medium text-xs md:text-sm">Puissance Max</span>
+                    </div>
+                    <div class="flex items-baseline gap-2">
+                        <span id="peak-power" class="text-2xl md:text-3xl font-bold">0.00</span>
+                        <span class="text-slate-400 font-medium text-sm md:text-lg">kW</span>
+                    </div>
+                </div>
+                <div class="glass p-4 md:p-6 rounded-2xl">
+                    <div class="flex items-center gap-3 mb-3">
+                        <div class="p-2 md:p-3 bg-amber-500/10 rounded-xl">
+                            <i data-lucide="activity" class="text-amber-400 w-5 h-5"></i>
+                        </div>
+                        <span class="text-slate-400 font-medium text-xs md:text-sm">Puissance Moyenne</span>
+                    </div>
+                    <div class="flex items-baseline gap-2">
+                        <span id="avg-power" class="text-2xl md:text-3xl font-bold">0.00</span>
+                        <span class="text-slate-400 font-medium text-sm md:text-lg">kW</span>
+                    </div>
+                </div>
+                <div class="glass p-4 md:p-6 rounded-2xl">
+                    <div class="flex items-center gap-3 mb-3">
+                        <div class="p-2 md:p-3 bg-emerald-500/10 rounded-xl">
+                            <i data-lucide="euro" class="text-emerald-400 w-5 h-5"></i>
+                        </div>
+                        <span class="text-slate-400 font-medium text-xs md:text-sm">Coût Estimé</span>
+                    </div>
+                    <div class="flex items-baseline gap-2">
+                        <span id="est-cost" class="text-2xl md:text-3xl font-bold">0.00</span>
+                        <span class="text-slate-400 font-medium text-sm md:text-lg">€</span>
+                    </div>
+                    <div class="mt-2 flex flex-col gap-1">
+                        <label class="flex items-center gap-1.5 cursor-pointer">
+                            <input id="tempo-toggle" type="checkbox" checked onchange="toggleTempo(this.checked)"
+                                class="w-3.5 h-3.5 accent-emerald-500 cursor-pointer">
+                            <span class="text-xs text-slate-400">Tarif Tempo</span>
+                            <span id="tempo-api-status" class="text-[10px] text-slate-600 ml-auto"></span>
+                        </label>
+                        <div id="flat-rate-input" class="hidden flex items-center gap-1">
+                            <input id="price-kwh" type="number" step="0.01" min="0" value="0.25"
+                                class="w-16 text-xs bg-slate-800/80 border border-slate-600 rounded px-1.5 py-0.5 text-slate-300"
+                                onchange="updateStats()">
+                            <span class="text-xs text-slate-500">€/kWh</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="glass p-4 md:p-6 rounded-2xl">
+                    <div class="flex items-center gap-3 mb-3">
+                        <div class="p-2 md:p-3 bg-purple-500/10 rounded-xl">
+                            <i data-lucide="sun" class="text-purple-400 w-5 h-5"></i>
+                        </div>
+                        <span class="text-slate-400 font-medium text-xs md:text-sm">Phase Dominante</span>
+                    </div>
+                    <div class="flex items-baseline gap-2">
+                        <span id="top-circuit" class="text-lg md:text-xl font-bold">N/A</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Solar Stats (hidden until solar CSV loaded) -->
+            <div id="solar-stats" class="hidden grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
+                <div class="glass p-4 md:p-6 rounded-2xl border border-amber-500/20">
+                    <div class="flex items-center gap-3 mb-3">
+                        <div class="p-2 md:p-3 bg-amber-500/10 rounded-xl">
+                            <i data-lucide="sun" class="text-amber-400 w-5 h-5"></i>
+                        </div>
+                        <span class="text-slate-400 font-medium text-xs md:text-sm">Production Solaire</span>
+                    </div>
+                    <div class="flex items-baseline gap-2">
+                        <span id="solar-prod" class="text-2xl md:text-3xl font-bold text-amber-400">0.00</span>
+                        <span class="text-slate-400 font-medium text-sm md:text-lg">kWh</span>
+                    </div>
+                </div>
+                <div class="glass p-4 md:p-6 rounded-2xl border border-emerald-500/20">
+                    <div class="flex items-center gap-3 mb-3">
+                        <div class="p-2 md:p-3 bg-emerald-500/10 rounded-xl">
+                            <i data-lucide="battery-charging" class="text-emerald-400 w-5 h-5"></i>
+                        </div>
+                        <span class="text-slate-400 font-medium text-xs md:text-sm">Autoconsommation</span>
+                    </div>
+                    <div class="flex items-baseline gap-2">
+                        <span id="solar-selfcons" class="text-2xl md:text-3xl font-bold text-emerald-400">0.00</span>
+                        <span class="text-slate-400 font-medium text-sm md:text-lg">kWh</span>
+                    </div>
+                </div>
+                <div class="glass p-4 md:p-6 rounded-2xl border border-green-500/20">
+                    <div class="flex items-center gap-3 mb-3">
+                        <div class="p-2 md:p-3 bg-green-500/10 rounded-xl">
+                            <i data-lucide="upload" class="text-green-400 w-5 h-5"></i>
+                        </div>
+                        <span class="text-slate-400 font-medium text-xs md:text-sm">Surplus Injecté</span>
+                    </div>
+                    <div class="flex items-baseline gap-2">
+                        <span id="solar-surplus" class="text-2xl md:text-3xl font-bold text-green-400">0.00</span>
+                        <span class="text-slate-400 font-medium text-sm md:text-lg">kWh</span>
+                    </div>
+                </div>
+                <div class="glass p-4 md:p-6 rounded-2xl border border-blue-500/20">
+                    <div class="flex items-center gap-3 mb-3">
+                        <div class="p-2 md:p-3 bg-blue-500/10 rounded-xl">
+                            <i data-lucide="percent" class="text-blue-400 w-5 h-5"></i>
+                        </div>
+                        <span class="text-slate-400 font-medium text-xs md:text-sm">Taux Autoconsommation</span>
+                    </div>
+                    <div class="flex items-baseline gap-2">
+                        <span id="solar-rate" class="text-2xl md:text-3xl font-bold text-blue-400">0</span>
+                        <span class="text-slate-400 font-medium text-sm md:text-lg">%</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tempo Tariff Breakdown -->
+            <div id="tempo-stats" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div class="glass p-3 rounded-xl border border-blue-500/20">
+                    <div class="flex items-center gap-1.5 mb-2">
+                        <div class="w-2.5 h-2.5 rounded-full bg-blue-500"></div>
+                        <span class="text-xs font-medium text-blue-300">Jours Bleus</span>
+                        <span id="tempo-bleu-days" class="text-[10px] text-slate-500 ml-auto"></span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 text-xs">
+                        <div>
+                            <div class="text-[10px] text-slate-500">HC · 0.1296 €/kWh</div>
+                            <div><b id="tempo-bleu-hc-cost" class="text-blue-300">—</b> <span class="text-slate-500">€</span></div>
+                            <div class="text-[10px] text-slate-600"><span id="tempo-bleu-hc-kwh">—</span> kWh</div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-slate-500">HP · 0.1609 €/kWh</div>
+                            <div><b id="tempo-bleu-hp-cost" class="text-blue-300">—</b> <span class="text-slate-500">€</span></div>
+                            <div class="text-[10px] text-slate-600"><span id="tempo-bleu-hp-kwh">—</span> kWh</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="glass p-3 rounded-xl border border-slate-400/20">
+                    <div class="flex items-center gap-1.5 mb-2">
+                        <div class="w-2.5 h-2.5 rounded-full bg-slate-300"></div>
+                        <span class="text-xs font-medium text-slate-300">Jours Blancs</span>
+                        <span id="tempo-blanc-days" class="text-[10px] text-slate-500 ml-auto"></span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 text-xs">
+                        <div>
+                            <div class="text-[10px] text-slate-500">HC · 0.1486 €/kWh</div>
+                            <div><b id="tempo-blanc-hc-cost" class="text-slate-200">—</b> <span class="text-slate-500">€</span></div>
+                            <div class="text-[10px] text-slate-600"><span id="tempo-blanc-hc-kwh">—</span> kWh</div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-slate-500">HP · 0.1894 €/kWh</div>
+                            <div><b id="tempo-blanc-hp-cost" class="text-slate-200">—</b> <span class="text-slate-500">€</span></div>
+                            <div class="text-[10px] text-slate-600"><span id="tempo-blanc-hp-kwh">—</span> kWh</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="glass p-3 rounded-xl border border-red-500/20">
+                    <div class="flex items-center gap-1.5 mb-2">
+                        <div class="w-2.5 h-2.5 rounded-full bg-red-500"></div>
+                        <span class="text-xs font-medium text-red-300">Jours Rouges</span>
+                        <span id="tempo-rouge-days" class="text-[10px] text-slate-500 ml-auto"></span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 text-xs">
+                        <div>
+                            <div class="text-[10px] text-slate-500">HC · 0.1568 €/kWh</div>
+                            <div><b id="tempo-rouge-hc-cost" class="text-red-300">—</b> <span class="text-slate-500">€</span></div>
+                            <div class="text-[10px] text-slate-600"><span id="tempo-rouge-hc-kwh">—</span> kWh</div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-slate-500">HP · 0.7562 €/kWh</div>
+                            <div><b id="tempo-rouge-hp-cost" class="text-red-300">—</b> <span class="text-slate-500">€</span></div>
+                            <div class="text-[10px] text-slate-600"><span id="tempo-rouge-hp-kwh">—</span> kWh</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Main Charts -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                <!-- Timeline Chart -->
+                <div class="lg:col-span-2 glass p-4 md:p-6 rounded-3xl flex flex-col">
+                    <div class="flex flex-col md:flex-row md:items-center justify-between mb-4 gap-3">
+                        <div class="flex items-center gap-2">
+                            <h3 class="text-lg font-semibold">Consommation sur le Temps</h3>
+                            <button onclick="toggleFullscreen('timeline-wrapper')" class="text-slate-500 hover:text-blue-400 transition p-1" title="Plein écran">
+                                <i data-lucide="maximize-2" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                        <div class="flex gap-1.5 items-center flex-wrap">
+                            <button onclick="zoomToHours(12)" class="text-xs flex items-center gap-1 bg-slate-700 hover:bg-slate-600 text-white px-2.5 py-1 rounded-lg transition">12h</button>
+                            <button onclick="zoomTo24h()" class="text-xs flex items-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded-lg transition">24h</button>
+                            <button onclick="zoomToHours(48)" class="text-xs flex items-center gap-1 bg-slate-700 hover:bg-slate-600 text-white px-2.5 py-1 rounded-lg transition">48h</button>
+                            <button onclick="zoomToHours(168)" class="text-xs flex items-center gap-1 bg-slate-700 hover:bg-slate-600 text-white px-2.5 py-1 rounded-lg transition">7j</button>
+                            <button onclick="resetZoom()" class="text-xs flex items-center gap-1.5 bg-slate-700 hover:bg-slate-600 text-white px-2.5 py-1 rounded-lg transition" title="Réinitialiser le zoom">
+                                <i data-lucide="maximize" class="w-3 h-3"></i>
+                                Tout
+                            </button>
+                            <div class="w-px h-4 bg-slate-600 mx-0.5"></div>
+                            <button id="btn-stacked" onclick="toggleStacked(true)" class="text-xs bg-slate-700 text-slate-300 hover:bg-slate-600 px-2.5 py-1 rounded-lg transition">Empilé</button>
+                            <button id="btn-individual" onclick="toggleStacked(false)" class="text-xs bg-blue-600 text-white px-2.5 py-1 rounded-lg transition">Individuel</button>
+                            <button id="btn-normalized" onclick="toggleNormalized()" class="text-xs bg-slate-700 text-slate-300 hover:bg-slate-600 px-2.5 py-1 rounded-lg transition" title="Vue en pourcentage">%</button>
+                            <div class="w-px h-4 bg-slate-600 mx-0.5"></div>
+                            <button id="btn-compare" onclick="toggleCompare()" class="text-xs flex items-center gap-1 bg-slate-700 text-slate-300 hover:bg-slate-600 px-2.5 py-1 rounded-lg transition" title="Comparer avec la période précédente">
+                                <i data-lucide="git-compare" class="w-3 h-3"></i>
+                                J-1
+                            </button>
+                            <div class="w-px h-4 bg-slate-600 mx-0.5"></div>
+                            <button onclick="downloadVisibleData()" class="text-xs flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded-lg transition">
+                                <i data-lucide="download" class="w-3 h-3"></i>
+                                CSV
+                            </button>
+                            <div class="w-px h-4 bg-slate-600 mx-0.5"></div>
+                            <button id="btn-sim-mode" onclick="toggleSimMode()" class="text-xs flex items-center gap-1.5 bg-slate-700 text-slate-300 hover:bg-slate-600 px-2.5 py-1 rounded-lg transition" title="Simuler le décalage d'un appareil">
+                                <i data-lucide="move-horizontal" class="w-3 h-3"></i>
+                                Simulation
+                            </button>
+                            <div class="w-px h-4 bg-slate-600 mx-0.5"></div>
+                            <input type="file" id="solar-file-input" class="hidden" accept=".csv">
+                            <button id="btn-solar-load" onclick="document.getElementById('solar-file-input').click()" class="text-xs flex items-center gap-1.5 bg-amber-600/80 hover:bg-amber-500 text-white px-2.5 py-1 rounded-lg transition">
+                                <i data-lucide="sun" class="w-3 h-3"></i>
+                                Charger solaire
+                            </button>
+                            <button id="btn-solar-remove" onclick="removeSolar()" class="hidden text-xs flex items-center gap-1 bg-amber-700 text-amber-200 hover:bg-red-600 hover:text-white px-2.5 py-1 rounded-lg transition" title="Retirer les données solaires">
+                                <i data-lucide="sun" class="w-3 h-3"></i>
+                                <span id="solar-label">Solaire</span>
+                                <i data-lucide="x" class="w-3 h-3"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Filters -->
+                    <div class="mb-4 p-3 md:p-4 bg-slate-800/50 rounded-2xl border border-slate-700/50">
+                        <div class="flex items-center justify-between mb-3 gap-2">
+                            <span class="text-sm font-medium text-slate-300">Appareils :</span>
+                            <div class="flex gap-2 items-center">
+                                <input id="circuit-search" type="text" placeholder="Rechercher..."
+                                    class="text-xs bg-slate-900/50 border border-slate-700 rounded-lg px-2.5 py-1 text-slate-300 w-32 focus:border-blue-500 focus:outline-none transition"
+                                    oninput="filterPills(this.value)">
+                                <button onclick="selectAll(true)" class="text-xs bg-blue-600/20 text-blue-400 hover:bg-blue-600/40 px-2 py-1 rounded transition">Tous</button>
+                                <button onclick="selectAll(false)" class="text-xs bg-slate-700 hover:bg-slate-600 text-slate-300 px-2 py-1 rounded transition">Aucun</button>
+                            </div>
+                        </div>
+                        <div id="circuit-filters" class="flex flex-wrap gap-2 pills-scroll">
+                            <!-- Filter pills injected here -->
+                        </div>
+                    </div>
+
+                    <!-- Simulation Panel -->
+                    <div id="sim-panel" class="hidden mb-4 p-3 bg-violet-950/40 rounded-2xl border border-violet-500/30">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <i data-lucide="move-horizontal" class="w-4 h-4 text-violet-400 flex-shrink-0"></i>
+                            <span class="text-sm font-medium text-violet-300 flex-shrink-0">Simuler décalage :</span>
+                            <select id="sim-circuit-select" onchange="simSelectCircuit(this.value)"
+                                class="text-xs bg-slate-900/70 border border-violet-500/40 rounded-lg px-2 py-1 text-slate-200 focus:outline-none focus:border-violet-400">
+                                <option value="">— Choisir un appareil —</option>
+                            </select>
+                            <div class="flex items-center gap-2 ml-auto flex-1 min-w-0">
+                                <span class="text-xs text-slate-500 flex-shrink-0">-12h</span>
+                                <input id="sim-slider" type="range" min="-720" max="720" step="5" value="0"
+                                    oninput="simSliderInput(this.value)"
+                                    class="flex-1 min-w-0 accent-violet-400 cursor-pointer"
+                                    style="height:4px;">
+                                <span class="text-xs text-slate-500 flex-shrink-0">+12h</span>
+                                <span id="sim-offset-label" class="text-sm font-bold text-violet-300 w-24 text-center flex-shrink-0 whitespace-nowrap">0 min</span>
+                                <button onclick="resetSim()" class="text-xs bg-slate-600 hover:bg-slate-500 text-slate-400 px-2 py-1 rounded transition flex-shrink-0">✕</button>
+                            </div>
+                        </div>
+                        <div id="sim-result" class="hidden mt-3 pt-3 border-t border-violet-500/20 text-xs">
+                            <div class="flex items-center gap-2 mb-2">
+                                <span class="font-medium text-violet-300" id="sim-detail-circuit">—</span>
+                                <span class="text-slate-500">→</span>
+                                <span class="font-medium text-violet-300" id="sim-detail-offset">—</span>
+                                <span class="text-slate-500">·</span>
+                                <span class="text-slate-500" id="sim-detail-kwh">—</span>
+                                <span class="text-slate-500 ml-auto">zone visible</span>
+                            </div>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-xs">
+                                    <thead>
+                                        <tr class="text-slate-500 border-b border-slate-700/50">
+                                            <th class="py-1 text-left font-normal">Tranche</th>
+                                            <th class="py-1 text-right font-normal">Actuel (réseau)</th>
+                                            <th class="py-1 text-right font-normal">Simulé (réseau)</th>
+                                            <th class="py-1 text-right font-normal">Diff.</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="sim-detail-tbody"></tbody>
+                                    <tfoot>
+                                        <tr id="sim-solar-row" class="hidden border-t border-slate-700/30">
+                                            <td class="py-1 text-amber-400">☀ Couvert par solaire</td>
+                                            <td class="py-1 text-right text-amber-300" id="sim-solar-orig">—</td>
+                                            <td class="py-1 text-right text-amber-300" id="sim-solar-sim">—</td>
+                                            <td class="py-1 text-right" id="sim-solar-diff">—</td>
+                                        </tr>
+                                        <tr class="border-t border-violet-500/30 font-semibold">
+                                            <td class="py-1.5 text-white">Total coût réseau</td>
+                                            <td class="py-1.5 text-right text-white" id="sim-total-orig">—</td>
+                                            <td class="py-1.5 text-right text-violet-300" id="sim-total-sim">—</td>
+                                            <td class="py-1.5 text-right font-bold text-lg" id="sim-total-diff">—</td>
+                                        </tr>
+                                    </tfoot>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="timeline-wrapper" class="relative">
+                        <div id="timeline-total-badge" class="hidden absolute top-2 right-2 z-10 flex items-center gap-2 bg-slate-900/80 border border-slate-700/60 backdrop-blur-sm rounded-lg px-2.5 py-1 pointer-events-none">
+                            <div class="flex items-baseline gap-1">
+                                <i data-lucide="zap" class="w-3 h-3 text-blue-400 flex-shrink-0" style="margin-bottom:1px"></i>
+                                <span id="timeline-total-value" class="text-sm font-bold text-white">0.00</span>
+                                <span id="timeline-total-unit" class="text-xs text-slate-400">kWh</span>
+                            </div>
+                            <div class="w-px h-3.5 bg-slate-600"></div>
+                            <div class="flex items-baseline gap-1">
+                                <i data-lucide="euro" class="w-3 h-3 text-emerald-400 flex-shrink-0" style="margin-bottom:1px"></i>
+                                <span id="timeline-cost-value" class="text-sm font-bold text-emerald-300">0.00</span>
+                            </div>
+                        </div>
+                        <div id="timeline-chart" class="chart-container flex-1"></div>
+                    </div>
+                </div>
+
+                <!-- Distribution Chart -->
+                <div class="glass p-4 md:p-6 rounded-3xl">
+                    <div class="flex items-center justify-between mb-4">
+                        <h3 class="text-lg font-semibold">Répartition par Circuit</h3>
+                        <div class="flex items-center gap-2">
+                            <button onclick="toggleFullscreen('distribution-wrapper')" class="text-slate-500 hover:text-blue-400 transition p-1" title="Plein écran">
+                                <i data-lucide="maximize-2" class="w-4 h-4"></i>
+                            </button>
+                            <div class="flex bg-slate-800 rounded-lg p-0.5">
+                                <button id="btn-pie" onclick="toggleDistributionView(true)" class="text-xs px-2.5 py-1 rounded-md transition bg-blue-600 text-white">Camembert</button>
+                                <button id="btn-bar" onclick="toggleDistributionView(false)" class="text-xs px-2.5 py-1 rounded-md transition text-slate-400 hover:text-white">Barres</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="distribution-wrapper">
+                        <div id="pie-chart" class="chart-container"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Statistics Table -->
+            <div class="glass p-4 md:p-6 rounded-3xl">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-lg font-semibold">Comparaison des Circuits</h3>
+                    <span class="text-xs text-slate-500">Cliquez sur les en-têtes pour trier</span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="stats-table w-full text-sm text-left">
+                        <thead class="text-slate-400 border-b border-slate-700">
+                            <tr>
+                                <th class="px-3 py-2.5" onclick="sortTable('name')">
+                                    Circuit <span class="sort-arrow" id="sort-name">▲</span>
+                                </th>
+                                <th class="px-3 py-2.5 text-right" onclick="sortTable('min')">
+                                    Min (kW) <span class="sort-arrow" id="sort-min">▲</span>
+                                </th>
+                                <th class="px-3 py-2.5 text-right" onclick="sortTable('avg')">
+                                    Moy (kW) <span class="sort-arrow" id="sort-avg">▲</span>
+                                </th>
+                                <th class="px-3 py-2.5 text-right" onclick="sortTable('max')">
+                                    Max (kW) <span class="sort-arrow" id="sort-max">▲</span>
+                                </th>
+                                <th class="px-3 py-2.5 text-right" onclick="sortTable('total')">
+                                    Total (kWh) <span class="sort-arrow active" id="sort-total">▼</span>
+                                </th>
+                                <th class="px-3 py-2.5 text-right" onclick="sortTable('pct')">
+                                    % du Total <span class="sort-arrow" id="sort-pct">▲</span>
+                                </th>
+                                <th class="px-3 py-2.5 text-right" onclick="sortTable('cost')" id="cost-col-header">
+                                    Coût (€) <span class="sort-arrow" id="sort-cost">▲</span>
+                                </th>
+                                <th class="px-3 py-2.5 text-right">Barre</th>
+                            </tr>
+                        </thead>
+                        <tbody id="stats-table-body" class="text-slate-300">
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Sub Panels Charts -->
+            <div class="glass p-4 md:p-6 rounded-3xl">
+                <div class="flex items-center gap-2 mb-6">
+                    <h3 class="text-lg font-semibold">Détails des Phases (Mains A, B, C)</h3>
+                    <button onclick="toggleFullscreen('phases-wrapper')" class="text-slate-500 hover:text-blue-400 transition p-1" title="Plein écran">
+                        <i data-lucide="maximize-2" class="w-4 h-4"></i>
+                    </button>
+                </div>
+                <div id="phases-wrapper">
+                    <div id="phases-chart" class="chart-container" style="height: 300px;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ─── Constants ───
+        const PALETTE = [
+            '#3b82f6', '#ef4444', '#22c55e', '#f59e0b', '#8b5cf6',
+            '#ec4899', '#06b6d4', '#f97316', '#14b8a6', '#a855f7',
+            '#84cc16', '#e11d48', '#0ea5e9', '#d97706', '#6366f1',
+            '#10b981', '#f43f5e', '#2dd4bf', '#facc15'
+        ];
+        const PHASE_COLORS = ['#ef4444', '#3b82f6', '#22c55e']; // A=red, B=blue, C=green
+
+        // ─── State ───
+        let timelineChart, pieChart, phasesChart;
+        let currentData = null;
+        let isStacked = false;
+        let isNormalized = false;
+        let isPieMode = true;
+        let comparisonOffset = 0; // 0=off, 1=J-1
+        let comparisonView = 0;   // 0=les deux, 1=actuel seul, 2=J-1 seul (Espace pour cycler)
+        let selectedCircuits = new Set();
+        let hoveredSeriesName = null;
+        let currentMouseYValue = null;
+        let tableSortState = { col: 'total', asc: false };
+        let solarData = null; // { timeMap: Map<ms, kW>, fileName: string }
+        let simMode = false;
+        let simCircuit = null;   // full circuit key
+        let simOffsetMinutes = 0;
+        let simSliderDebounceTimer = null;
+        let simSeriesActive = false; // true when sim series with ids exist in chart
+
+        // ─── Tempo Pricing ───
+        const TEMPO_TARIFS = {
+            bleu:  { hc: 0.1296, hp: 0.1609 },
+            blanc: { hc: 0.1486, hp: 0.1894 },
+            rouge: { hc: 0.1568, hp: 0.7562 }
+        };
+        const TEMPO_BAND_COLORS = {
+            bleu:  { hp: 'rgba(59,130,246,0.10)', hc: 'rgba(59,130,246,0.04)' },
+            blanc: { hp: 'rgba(148,163,184,0.12)', hc: 'rgba(148,163,184,0.05)' },
+            rouge: { hp: 'rgba(239,68,68,0.13)',   hc: 'rgba(239,68,68,0.05)' }
+        };
+        let tempoEnabled = true;
+        let tempoDayColors = {}; // 'YYYY-MM-DD' → 'bleu'|'blanc'|'rouge'
+
+        function toLocalDateStr(d) {
+            return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        }
+        function isHeureCreuse(hour) { return hour < 6 || hour >= 22; }
+
+        function getTempoInfo(timestamp) {
+            const d = new Date(timestamp);
+            if (isNaN(d.getTime())) return { dayColor: 'bleu', isHC: true, price: TEMPO_TARIFS.bleu.hc };
+            const hour = d.getHours();
+            const isHC = isHeureCreuse(hour);
+            // Tempo day runs 06:00→06:00 : before 06:00, use previous calendar day's color
+            const tempoDate = new Date(d);
+            if (hour < 6) tempoDate.setDate(tempoDate.getDate() - 1);
+            const dateStr = toLocalDateStr(tempoDate);
+            const dayColor = tempoDayColors[dateStr] || 'bleu';
+            const price = TEMPO_TARIFS[dayColor][isHC ? 'hc' : 'hp'];
+            return { dayColor, isHC, price, dateStr, hour };
+        }
+
+        async function fetchTempoDayColors() {
+            if (!currentData) return;
+            const dates = new Set();
+            currentData.timeLabels.forEach(t => {
+                const d = new Date(t);
+                if (isNaN(d.getTime())) return;
+                const td = new Date(d);
+                if (d.getHours() < 6) td.setDate(td.getDate() - 1);
+                dates.add(toLocalDateStr(td));
+            });
+            const toFetch = [...dates].filter(d => !tempoDayColors[d]);
+            if (toFetch.length === 0) { updateTempoUI(); return; }
+
+            await Promise.allSettled(toFetch.map(dateStr =>
+                fetch('https://www.api-couleur-tempo.fr/api/jourTempo/' + dateStr)
+                    .then(r => r.json())
+                    .then(j => {
+                        const c = (j.libCouleur || '').toLowerCase();
+                        if (c === 'bleu' || c === 'blanc' || c === 'rouge') tempoDayColors[dateStr] = c;
+                    })
+                    .catch(() => {})
+            ));
+            updateTempoUI();
+            if (tempoEnabled) { updateStats(); renderTimeline(); }
+        }
+
+        function toggleTempo(on) {
+            tempoEnabled = on;
+            document.getElementById('flat-rate-input').classList.toggle('hidden', on);
+            document.getElementById('tempo-stats').classList.toggle('hidden', !on);
+            updateStats();
+            renderTimeline();
+        }
+
+        function updateTempoUI() {
+            const badge = document.getElementById('tempo-api-status');
+            if (badge) {
+                const total = Object.keys(tempoDayColors).length;
+                if (total > 0) { badge.textContent = total + ' j chargés'; badge.className = 'text-[10px] text-emerald-500'; }
+                else { badge.textContent = 'API indisponible'; badge.className = 'text-[10px] text-red-400'; }
+            }
+        }
+
+        function buildTempoMarkAreas() {
+            if (!tempoEnabled || !currentData || currentData.timeLabels.length === 0) return [];
+            const areas = [];
+            let curKey = null, startIdx = 0;
+            currentData.timeLabels.forEach((label, idx) => {
+                const info = getTempoInfo(label);
+                const key = info.dayColor + '_' + (info.isHC ? 'hc' : 'hp');
+                if (key !== curKey) {
+                    if (curKey !== null) areas.push({ key: curKey, start: startIdx, end: idx - 1 });
+                    curKey = key; startIdx = idx;
+                }
+            });
+            if (curKey !== null) areas.push({ key: curKey, start: startIdx, end: currentData.timeLabels.length - 1 });
+            return areas.map(a => {
+                const [dayColor, period] = a.key.split('_');
+                return [{ xAxis: a.start, itemStyle: { color: TEMPO_BAND_COLORS[dayColor][period] } }, { xAxis: a.end }];
+            });
+        }
+
+        // Initialize Lucide icons
+        lucide.createIcons();
+
+        // ─── Espace : cycle entre les vues de comparaison J-1 ───
+        document.addEventListener('keydown', function(e) {
+            if (e.code !== 'Space') return;
+            if (comparisonOffset === 0) return;
+            const tag = document.activeElement?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            e.preventDefault();
+            comparisonView = (comparisonView + 1) % 3;
+            updateCompareButton();
+            updateChartVisibility();
+        });
+
+        // ─── File Handling ───
+        const dropZone = document.getElementById('upload-zone');
+        const fileInput = document.getElementById('file-input');
+
+        dropZone.ondragover = (e) => { e.preventDefault(); dropZone.classList.add('dragover'); };
+        dropZone.ondragleave = () => { dropZone.classList.remove('dragover'); };
+        dropZone.ondrop = (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            handleFile(e.dataTransfer.files[0]);
+        };
+        fileInput.onchange = (e) => handleFile(e.target.files[0]);
+
+        function handleFile(file) {
+            if (!file) return;
+            document.getElementById('filename').textContent = file.name;
+            document.getElementById('file-info').classList.remove('hidden');
+            document.getElementById('upload-zone').classList.add('hidden');
+            document.getElementById('dashboard-content').classList.remove('hidden');
+            document.getElementById('loading-overlay').classList.remove('hidden');
+            lucide.createIcons();
+
+            Papa.parse(file, {
+                header: true,
+                dynamicTyping: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    document.getElementById('loading-overlay').classList.add('hidden');
+                    processData(results);
+                }
+            });
+        }
+
+        function processData(results) {
+            const data = results.data;
+            const headers = Object.keys(data[0]);
+
+            const cleanHeaders = headers.map(h => h.replace(/ \(kWatts\)/, ''));
+            const circuits = cleanHeaders.filter(h => h !== 'Time Bucket (Europe/Budapest)');
+
+            const mains = circuits.filter(h => h.toLowerCase().includes('mains'));
+            const subCircuits = circuits.filter(h => !h.toLowerCase().includes('mains'));
+
+            const timeLabels = data.map(d => d[headers[0]]);
+
+            currentData = { data, headers, circuits, subCircuits, mains, timeLabels };
+
+            // Restore from localStorage or select all
+            const saved = localStorage.getItem('emporia_selected_circuits');
+            if (saved) {
+                try {
+                    const savedSet = new Set(JSON.parse(saved));
+                    selectedCircuits = new Set(subCircuits.filter(c => savedSet.has(c)));
+                    if (selectedCircuits.size === 0) selectedCircuits = new Set(subCircuits);
+                } catch(e) {
+                    selectedCircuits = new Set(subCircuits);
+                }
+            } else {
+                selectedCircuits = new Set(subCircuits);
+            }
+
+            renderFilters();
+            if (simMode) populateSimSelector();
+            renderCharts();
+            fetchTempoDayColors();
+        }
+
+        function persistSelection() {
+            localStorage.setItem('emporia_selected_circuits', JSON.stringify([...selectedCircuits]));
+        }
+
+        // ─── Solar File Handling ───
+        document.getElementById('solar-file-input').onchange = (e) => handleSolarFile(e.target.files[0]);
+
+        function handleSolarFile(file) {
+            if (!file) return;
+            document.getElementById('loading-overlay').classList.remove('hidden');
+            Papa.parse(file, {
+                header: true,
+                dynamicTyping: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    document.getElementById('loading-overlay').classList.add('hidden');
+                    processSolarData(results, file.name);
+                }
+            });
+        }
+
+        function processSolarData(results, fileName) {
+            const data = results.data;
+            const headers = Object.keys(data[0]);
+
+            // Auto-detect time column: find a column whose first non-empty value parses as a Date
+            let timeCol = null;
+            for (const h of headers) {
+                const sample = data.find(r => r[h] != null && String(r[h]).length > 5);
+                if (sample && !isNaN(new Date(sample[h]).getTime())) { timeCol = h; break; }
+            }
+            if (!timeCol) { alert('Aucune colonne de date détectée dans le fichier solaire.'); return; }
+
+            // Auto-detect value column(s): numeric columns that are not the time column
+            const valueCols = headers.filter(h => h !== timeCol && data.some(r => typeof r[h] === 'number'));
+
+            // Collect raw values to detect unit (W vs kW)
+            const rawEntries = [];
+            data.forEach(row => {
+                const ts = new Date(row[timeCol]);
+                if (isNaN(ts.getTime())) return;
+                const total = valueCols.reduce((sum, col) => sum + (Math.abs(parseFloat(row[col])) || 0), 0);
+                rawEntries.push({ ms: ts.getTime(), value: total });
+            });
+
+            if (rawEntries.length === 0) { alert('Aucune donnée valide dans le fichier solaire.'); return; }
+
+            // Auto-detect W vs kW: if max > 100, assume Watts → convert to kW
+            const maxVal = Math.max(...rawEntries.map(e => e.value));
+            const factor = maxVal > 100 ? 0.001 : 1;
+
+            // Build timeMap: group by minute (average if multiple points per minute)
+            const minuteBuckets = new Map();
+            rawEntries.forEach(e => {
+                const key = Math.floor(e.ms / 60000) * 60000;
+                if (!minuteBuckets.has(key)) minuteBuckets.set(key, []);
+                minuteBuckets.get(key).push(e.value * factor);
+            });
+
+            const timeMap = new Map();
+            minuteBuckets.forEach((values, key) => {
+                timeMap.set(key, values.reduce((s, v) => s + v, 0) / values.length);
+            });
+
+            solarData = { timeMap, fileName };
+
+            // UI: swap buttons
+            document.getElementById('btn-solar-load').classList.add('hidden');
+            document.getElementById('btn-solar-remove').classList.remove('hidden');
+            document.getElementById('solar-label').textContent = fileName.replace('.csv', '').substring(0, 15);
+            document.getElementById('solar-stats').classList.remove('hidden');
+            lucide.createIcons();
+
+            renderCharts();
+        }
+
+        function removeSolar() {
+            solarData = null;
+            document.getElementById('btn-solar-load').classList.remove('hidden');
+            document.getElementById('btn-solar-remove').classList.add('hidden');
+            document.getElementById('solar-stats').classList.add('hidden');
+            document.getElementById('solar-file-input').value = '';
+            renderCharts();
+        }
+
+        // ─── Simulation ───
+        function toggleSimMode() {
+            simMode = !simMode;
+            const btn = document.getElementById('btn-sim-mode');
+            const panel = document.getElementById('sim-panel');
+            btn.className = `text-xs flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition ${simMode ? 'bg-violet-600 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`;
+            panel.classList.toggle('hidden', !simMode);
+            if (simMode) populateSimSelector();
+            else resetSim(false);
+        }
+
+        function populateSimSelector() {
+            if (!currentData) return;
+            const sel = document.getElementById('sim-circuit-select');
+            sel.innerHTML = '<option value="">— Choisir un appareil —</option>';
+            currentData.subCircuits.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c;
+                opt.textContent = getCircuitDisplayName(c);
+                if (c === simCircuit) opt.selected = true;
+                sel.appendChild(opt);
+            });
+        }
+
+        function formatSimOffset(minutes) {
+            const sign = minutes >= 0 ? '+' : '-';
+            const abs = Math.abs(minutes);
+            const h = Math.floor(abs / 60);
+            const m = abs % 60;
+            if (h === 0) return `${sign}${m} min`;
+            if (m === 0) return `${sign}${h} h`;
+            return `${sign}${h} h ${m} min`;
+        }
+
+        function simSelectCircuit(val) {
+            simCircuit = val || null;
+            simOffsetMinutes = 0;
+            simSeriesActive = false;
+            const slider = document.getElementById('sim-slider');
+            if (slider) slider.value = 0;
+            document.getElementById('sim-offset-label').textContent = '0 min';
+            document.getElementById('sim-result').classList.add('hidden');
+            renderTimeline();
+            updateChartVisibility();
+        }
+
+        function simSliderInput(val) {
+            simOffsetMinutes = parseInt(val, 10);
+            document.getElementById('sim-offset-label').textContent = formatSimOffset(simOffsetMinutes);
+            if (!simCircuit) return;
+
+            clearTimeout(simSliderDebounceTimer);
+            simSliderDebounceTimer = setTimeout(() => {
+                if (!timelineChart || !currentData) return;
+
+                if (simOffsetMinutes === 0 || !simSeriesActive) {
+                    // First move from 0, or sim series not yet in chart: full render to create series with IDs
+                    simSeriesActive = (simOffsetMinutes !== 0);
+                    renderTimeline();
+                    updateChartVisibility();
+                    return;
+                }
+
+                // Partial update: sim series already exist in chart — only update their data/style
+                const simColor = getCircuitColor(simCircuit);
+                const newData = getSimShiftedData(simCircuit, simOffsetMinutes / 60);
+                timelineChart.setOption({
+                    series: [
+                        { id: 'sim-original', lineStyle: { width: 1, color: simColor, opacity: 0.2 }, areaStyle: { opacity: 0 } },
+                        { id: 'sim-shifted', data: newData }
+                    ]
+                });
+                updateStats();
+            }, 30);
+        }
+
+        function resetSim(redraw = true) {
+            simCircuit = null;
+            simOffsetMinutes = 0;
+            simSeriesActive = false;
+            const slider = document.getElementById('sim-slider');
+            if (slider) slider.value = 0;
+            document.getElementById('sim-circuit-select').value = '';
+            document.getElementById('sim-offset-label').textContent = '0 min';
+            document.getElementById('sim-result').classList.add('hidden');
+            if (redraw) { renderTimeline(); updateChartVisibility(); }
+        }
+
+        function computeIntervalMinutes() {
+            if (!currentData || currentData.timeLabels.length < 2) return 1;
+            const t0 = new Date(currentData.timeLabels[0]).getTime();
+            const t1 = new Date(currentData.timeLabels[1]).getTime();
+            return Math.max(1, (t1 - t0) / 60000);
+        }
+
+        function getSimShiftedData(circuit, offsetHours) {
+            const intervalMin = computeIntervalMinutes();
+            const pts = Math.round(offsetHours * 60 / intervalMin);
+            const orig = currentData.data.map(d => getCircuitValue(d, circuit));
+            return orig.map((_, j) => {
+                const src = j - pts;
+                return (src >= 0 && src < orig.length) ? orig[src] : null;
+            });
+        }
+
+        function getSolarValueAt(timestamp) {
+            if (!solarData) return null;
+            const ts = new Date(timestamp);
+            if (isNaN(ts.getTime())) return null;
+            const key = Math.floor(ts.getTime() / 60000) * 60000;
+            // Exact match first
+            if (solarData.timeMap.has(key)) return solarData.timeMap.get(key);
+            // Search ±5 minutes for the closest available value
+            for (let offset = 60000; offset <= 300000; offset += 60000) {
+                if (solarData.timeMap.has(key + offset)) return solarData.timeMap.get(key + offset);
+                if (solarData.timeMap.has(key - offset)) return solarData.timeMap.get(key - offset);
+            }
+            return null;
+        }
+
+        // ─── Time Formatting ───
+        function formatTime(value) {
+            const d = new Date(value);
+            if (isNaN(d.getTime())) return value;
+            return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+        }
+
+        function formatDateTime(value) {
+            const d = new Date(value);
+            if (isNaN(d.getTime())) return value;
+            if (!currentData) return value;
+            const totalMs = new Date(currentData.timeLabels[currentData.timeLabels.length - 1]) - new Date(currentData.timeLabels[0]);
+            const days = totalMs / 86400000;
+            if (days <= 2) return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+            if (days <= 30) return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+            return d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+        }
+
+        function formatDateTimeFull(value) {
+            const d = new Date(value);
+            if (isNaN(d.getTime())) return value;
+            return d.toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+        }
+
+        // ─── UI Toggles ───
+        function toggleStacked(val) {
+            isStacked = val;
+            if (val && isNormalized) { /* keep normalized */ }
+            document.getElementById('btn-stacked').className = `text-xs px-2.5 py-1 rounded-lg transition ${isStacked ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`;
+            document.getElementById('btn-individual').className = `text-xs px-2.5 py-1 rounded-lg transition ${!isStacked ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`;
+            renderTimeline();
+            updateChartVisibility();
+        }
+
+        function toggleNormalized() {
+            isNormalized = !isNormalized;
+            if (isNormalized && !isStacked) {
+                isStacked = true;
+                document.getElementById('btn-stacked').className = 'text-xs px-2.5 py-1 rounded-lg transition bg-blue-600 text-white';
+                document.getElementById('btn-individual').className = 'text-xs px-2.5 py-1 rounded-lg transition bg-slate-700 text-slate-300 hover:bg-slate-600';
+            }
+            document.getElementById('btn-normalized').className = `text-xs px-2.5 py-1 rounded-lg transition ${isNormalized ? 'bg-violet-600 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`;
+            renderTimeline();
+            updateChartVisibility();
+        }
+
+        const COMPARE_VIEW_LABELS = ['Les deux', 'Actuel', 'J-1'];
+
+        function updateCompareButton() {
+            const btn = document.getElementById('btn-compare');
+            if (comparisonOffset === 0) {
+                btn.className = 'text-xs flex items-center gap-1 bg-slate-700 text-slate-300 hover:bg-slate-600 px-2.5 py-1 rounded-lg transition';
+                btn.title = 'Comparer avec le jour précédent';
+                btn.innerHTML = '<i data-lucide="git-compare" class="w-3 h-3"></i> J-1';
+            } else {
+                btn.className = 'text-xs flex items-center gap-1 bg-orange-600 text-white px-2.5 py-1 rounded-lg transition';
+                btn.title = 'Espace : basculer entre les deux courbes';
+                btn.innerHTML = `<i data-lucide="git-compare" class="w-3 h-3"></i> J-1 <span class="opacity-70 text-[10px] ml-0.5">[${COMPARE_VIEW_LABELS[comparisonView]}]</span>`;
+            }
+            lucide.createIcons();
+        }
+
+        function toggleCompare() {
+            comparisonOffset = comparisonOffset === 0 ? 1 : 0;
+            comparisonView = 0;
+            updateCompareButton();
+            renderTimeline();
+            updateChartVisibility();
+        }
+
+        function toggleDistributionView(pie) {
+            isPieMode = pie;
+            document.getElementById('btn-pie').className = `text-xs px-2.5 py-1 rounded-md transition ${pie ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'}`;
+            document.getElementById('btn-bar').className = `text-xs px-2.5 py-1 rounded-md transition ${!pie ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'}`;
+            renderPie();
+            updateChartVisibility();
+        }
+
+        function toggleHelp() {
+            document.getElementById('help-overlay').classList.toggle('hidden');
+        }
+
+        function toggleFullscreen(wrapperId) {
+            const el = document.getElementById(wrapperId);
+            if (!document.fullscreenElement) {
+                el.classList.add('fullscreen-chart');
+                el.requestFullscreen().then(() => {
+                    setTimeout(() => {
+                        timelineChart?.resize();
+                        pieChart?.resize();
+                        phasesChart?.resize();
+                    }, 100);
+                }).catch(() => el.classList.remove('fullscreen-chart'));
+            } else {
+                document.exitFullscreen();
+            }
+        }
+        document.addEventListener('fullscreenchange', () => {
+            if (!document.fullscreenElement) {
+                document.querySelectorAll('.fullscreen-chart').forEach(el => el.classList.remove('fullscreen-chart'));
+            }
+            setTimeout(() => {
+                timelineChart?.resize();
+                pieChart?.resize();
+                phasesChart?.resize();
+            }, 100);
+        });
+
+        // ─── Filters ───
+        // Known Emporia category prefixes to strip for display
+        const EMPORIA_CATEGORIES = /^(Kitchen|Sub Panel|Pump|Room\/Multi-use Circuit|Air Conditioner|Cooktop\/Range\/Oven\/Stove|Water Heater|Computer\/Network|Dryer|Washer|Electric Vehicle|EV Charger|Solar|Battery|Generator|Other)\s*-\s*/;
+
+        function getCircuitDisplayName(c) {
+            const stripped = c.replace(/Beauvallon-/, '');
+            return stripped.replace(EMPORIA_CATEGORIES, '') || stripped;
+        }
+
+        function getCircuitLegendName(c) {
+            return c.replace(/Beauvallon-/, '');
+        }
+
+        function getCircuitColor(c) {
+            const idx = currentData.subCircuits.indexOf(c);
+            return PALETTE[idx % PALETTE.length];
+        }
+
+        function renderFilters() {
+            const container = document.getElementById('circuit-filters');
+            container.innerHTML = '';
+
+            currentData.subCircuits.forEach((c, i) => {
+                const name = getCircuitDisplayName(c);
+                const isSelected = selectedCircuits.has(c);
+                const color = PALETTE[i % PALETTE.length];
+
+                const btn = document.createElement('button');
+                btn.className = `circuit-pill text-xs px-3 py-1.5 rounded-full transition-all border flex items-center gap-1.5 min-h-[28px] ${isSelected ? 'border-white/20 text-white shadow-sm' : 'bg-transparent border-slate-600 text-slate-500 hover:border-slate-400'}`;
+                btn.style.backgroundColor = isSelected ? color + '30' : 'transparent';
+                btn.style.borderColor = isSelected ? color : '';
+                btn.dataset.name = name.toLowerCase();
+
+                btn.innerHTML = `<span class="w-2 h-2 rounded-full flex-shrink-0" style="background:${color}"></span>${name}`;
+                btn.onclick = () => {
+                    if (selectedCircuits.has(c)) { selectedCircuits.delete(c); }
+                    else { selectedCircuits.add(c); }
+                    persistSelection();
+                    renderFilters();
+                    updateChartVisibility();
+                };
+                container.appendChild(btn);
+            });
+        }
+
+        function filterPills(query) {
+            const q = query.toLowerCase().trim();
+            document.querySelectorAll('.circuit-pill').forEach(pill => {
+                pill.style.display = (!q || pill.dataset.name.includes(q)) ? '' : 'none';
+            });
+        }
+
+        function selectAll(select) {
+            if (select) { currentData.subCircuits.forEach(c => selectedCircuits.add(c)); }
+            else { selectedCircuits.clear(); }
+            persistSelection();
+            renderFilters();
+            updateChartVisibility();
+        }
+
+        // ─── Data Helpers ───
+        function getVisibleDataSlice() {
+            if (!currentData) return [];
+            if (!timelineChart) return currentData.data;
+            try {
+                const option = timelineChart.getOption();
+                if (!option || !option.dataZoom) return currentData.data;
+                const zoom = option.dataZoom[0];
+                const total = currentData.timeLabels.length;
+                let startIdx = Math.round((zoom.startValue !== undefined ? zoom.startValue : Math.round(zoom.start / 100 * total)));
+                let endIdx   = Math.round((zoom.endValue   !== undefined ? zoom.endValue   : Math.round(zoom.end   / 100 * total)));
+                startIdx = Math.max(0, Math.min(startIdx, total - 1));
+                endIdx   = Math.max(startIdx, Math.min(endIdx, total - 1));
+                return currentData.data.slice(startIdx, endIdx + 1);
+            } catch (e) {
+                return currentData.data;
+            }
+        }
+
+        function getCircuitValue(row, c) {
+            return row[currentData.headers[currentData.circuits.indexOf(c) + 1]] || 0;
+        }
+
+        // ─── Remap visible data to J-1 rows when comparisonView === 2 ───
+        function getEffectiveVisibleData() {
+            const visibleData = getVisibleDataSlice();
+            if (comparisonOffset > 0 && comparisonView === 2) {
+                const offsetPoints = computeOffsetPoints(1);
+                const startIdx = currentData.data.indexOf(visibleData[0]);
+                const j1Start = startIdx - offsetPoints;
+                if (j1Start < 0) return [];
+                return currentData.data.slice(j1Start, j1Start + visibleData.length);
+            }
+            return visibleData;
+        }
+
+        // ─── Stats ───
+        function updateStats() {
+            if (!currentData) return;
+            const visibleData = getEffectiveVisibleData();
+            // Show/hide J-1 banner
+            const banner = document.getElementById('j1-stats-banner');
+            if (banner) banner.classList.toggle('hidden', !(comparisonOffset > 0 && comparisonView === 2));
+            let totalKW = 0, maxKW = 0;
+            const activeCircuits = Array.from(selectedCircuits);
+
+            if (activeCircuits.length === 0 || visibleData.length === 0) {
+                document.getElementById('total-cons').textContent = '0.00';
+                document.getElementById('peak-power').textContent = '0.00';
+                document.getElementById('avg-power').textContent = '0.00';
+                document.getElementById('est-cost').textContent = '0.00';
+                document.getElementById('top-circuit').textContent = 'N/A';
+                renderStatsTable([]);
+                return;
+            }
+
+            let circuitTotals = {};
+            activeCircuits.forEach(c => circuitTotals[c] = 0);
+
+            visibleData.forEach(row => {
+                let rowSum = 0;
+                activeCircuits.forEach(c => {
+                    const val = getCircuitValue(row, c);
+                    rowSum += val;
+                    circuitTotals[c] += val;
+                });
+                totalKW += rowSum;
+                if (rowSum > maxKW) maxKW = rowSum;
+            });
+
+            const isMin = visibleData[0][currentData.headers[0]].includes(':');
+            const consFactor = isMin ? (1/60) : 1;
+            const unit = isMin ? 'kWh' : 'kWh (Agg)';
+            const totalKWh = totalKW * consFactor;
+            const avgKW = totalKW / visibleData.length;
+
+            // ─── Cost: Tempo or flat rate ───
+            let totalCost = 0;
+            const tempoCosts = {
+                bleu:  { hc: 0, hp: 0, hcKWh: 0, hpKWh: 0 },
+                blanc: { hc: 0, hp: 0, hcKWh: 0, hpKWh: 0 },
+                rouge: { hc: 0, hp: 0, hcKWh: 0, hpKWh: 0 }
+            };
+            const tempoDays = { bleu: new Set(), blanc: new Set(), rouge: new Set() };
+            const circuitCosts = {};
+            activeCircuits.forEach(c => circuitCosts[c] = 0);
+
+            if (tempoEnabled) {
+                visibleData.forEach(row => {
+                    const ts = row[currentData.headers[0]];
+                    const info = getTempoInfo(ts);
+                    let rowKW = 0;
+                    activeCircuits.forEach(c => {
+                        const cKW = getCircuitValue(row, c);
+                        rowKW += cKW;
+                        circuitCosts[c] += cKW * consFactor * info.price;
+                    });
+                    const rowKWh = rowKW * consFactor;
+                    const cost = rowKWh * info.price;
+                    totalCost += cost;
+                    const period = info.isHC ? 'hc' : 'hp';
+                    tempoCosts[info.dayColor][period] += cost;
+                    tempoCosts[info.dayColor][period === 'hc' ? 'hcKWh' : 'hpKWh'] += rowKWh;
+                    tempoDays[info.dayColor].add(info.dateStr);
+                });
+                // Update Tempo detail cards
+                ['bleu', 'blanc', 'rouge'].forEach(color => {
+                    document.getElementById('tempo-' + color + '-hc-cost').textContent = tempoCosts[color].hc.toFixed(2);
+                    document.getElementById('tempo-' + color + '-hp-cost').textContent = tempoCosts[color].hp.toFixed(2);
+                    document.getElementById('tempo-' + color + '-hc-kwh').textContent = tempoCosts[color].hcKWh.toFixed(2);
+                    document.getElementById('tempo-' + color + '-hp-kwh').textContent = tempoCosts[color].hpKWh.toFixed(2);
+                    document.getElementById('tempo-' + color + '-days').textContent = tempoDays[color].size > 0 ? tempoDays[color].size + ' j' : '';
+                });
+            } else {
+                const priceKWh = parseFloat(document.getElementById('price-kwh').value) || 0.25;
+                totalCost = totalKWh * priceKWh;
+                activeCircuits.forEach(c => {
+                    circuitCosts[c] = circuitTotals[c] * consFactor * priceKWh;
+                });
+            }
+            document.getElementById('tempo-stats').classList.toggle('hidden', !tempoEnabled);
+
+            document.getElementById('total-cons').textContent = totalKWh.toFixed(2);
+            document.getElementById('peak-power').textContent = maxKW.toFixed(2);
+            document.getElementById('avg-power').textContent = avgKW.toFixed(2);
+            document.getElementById('est-cost').textContent = totalCost.toFixed(2);
+            document.getElementById('cons-unit').textContent = unit;
+
+            // Badge coin haut-droit du graphique
+            const tbadge = document.getElementById('timeline-total-badge');
+            if (tbadge) {
+                tbadge.classList.remove('hidden');
+                document.getElementById('timeline-total-value').textContent = totalKWh.toFixed(2);
+                document.getElementById('timeline-total-unit').textContent = unit;
+                document.getElementById('timeline-cost-value').textContent = totalCost.toFixed(2);
+                lucide.createIcons({ nodes: [tbadge] });
+            }
+
+            const topC = Object.entries(circuitTotals).sort((a,b) => b[1] - a[1])[0];
+            document.getElementById('top-circuit').textContent = topC ? getCircuitDisplayName(topC[0]) : 'N/A';
+
+            // Solar KPIs
+            if (solarData) {
+                let solarTotalKW = 0, selfConsKW = 0, surplusKW = 0;
+                visibleData.forEach(row => {
+                    const ts = row[currentData.headers[0]];
+                    const solarVal = getSolarValueAt(ts) || 0;
+                    const consVal = activeCircuits.reduce((s, c) => s + (getCircuitValue(row, c) || 0), 0);
+                    solarTotalKW += solarVal;
+                    const used = Math.min(solarVal, consVal);
+                    selfConsKW += used;
+                    surplusKW += Math.max(0, solarVal - consVal);
+                });
+                const solarKWh = solarTotalKW * consFactor;
+                const selfConsKWh = selfConsKW * consFactor;
+                const surplusKWh = surplusKW * consFactor;
+                const rate = solarTotalKW > 0 ? (selfConsKW / solarTotalKW * 100) : 0;
+                document.getElementById('solar-prod').textContent = solarKWh.toFixed(2);
+                document.getElementById('solar-selfcons').textContent = selfConsKWh.toFixed(2);
+                document.getElementById('solar-surplus').textContent = surplusKWh.toFixed(2);
+                document.getElementById('solar-rate').textContent = rate.toFixed(0);
+
+                // (sim calculation moved to unified block below)
+            }
+
+            // ─── Unified Simulation Detail ───
+            if (simMode && simCircuit && simOffsetMinutes !== 0) {
+                const simShifted = getSimShiftedData(simCircuit, simOffsetMinutes / 60);
+                const SLOT_KEYS = ['bleu_hc','bleu_hp','blanc_hc','blanc_hp','rouge_hc','rouge_hp'];
+                const origSlots = {}, simSlots = {};
+                SLOT_KEYS.forEach(k => { origSlots[k] = { kWh: 0, cost: 0 }; simSlots[k] = { kWh: 0, cost: 0 }; });
+
+                let origSolarCovKWh = 0, simSolarCovKWh = 0;
+                let origTotalGridCost = 0, simTotalGridCost = 0;
+                let circuitOrigKWh = 0, circuitSimKWh = 0;
+
+                visibleData.forEach(row => {
+                    const ts = row[currentData.headers[0]];
+                    const absIdx = currentData.data.indexOf(row);
+                    const solarVal = solarData ? (getSolarValueAt(ts) || 0) : 0;
+
+                    const origCircuitKW = getCircuitValue(row, simCircuit) || 0;
+                    const simCircuitKW = simShifted[absIdx] ?? 0;
+                    const otherKW = activeCircuits.reduce((s, c) => s + (c !== simCircuit ? (getCircuitValue(row, c) || 0) : 0), 0);
+
+                    const origTotalKW = otherKW + origCircuitKW;
+                    const simTotalKW = otherKW + simCircuitKW;
+                    const origNetGrid = Math.max(0, origTotalKW - solarVal);
+                    const simNetGrid = Math.max(0, simTotalKW - solarVal);
+
+                    circuitOrigKWh += origCircuitKW * consFactor;
+                    circuitSimKWh += simCircuitKW * consFactor;
+
+                    if (solarData) {
+                        origSolarCovKWh += Math.min(solarVal, origTotalKW) * consFactor;
+                        simSolarCovKWh += Math.min(solarVal, simTotalKW) * consFactor;
+                    }
+
+                    if (tempoEnabled) {
+                        const info = getTempoInfo(ts);
+                        const sk = info.dayColor + '_' + (info.isHC ? 'hc' : 'hp');
+                        origSlots[sk].kWh += origNetGrid * consFactor;
+                        origSlots[sk].cost += origNetGrid * consFactor * info.price;
+                        simSlots[sk].kWh += simNetGrid * consFactor;
+                        simSlots[sk].cost += simNetGrid * consFactor * info.price;
+                        origTotalGridCost += origNetGrid * consFactor * info.price;
+                        simTotalGridCost += simNetGrid * consFactor * info.price;
+                    } else {
+                        const price = parseFloat(document.getElementById('price-kwh').value) || 0.25;
+                        origTotalGridCost += origNetGrid * consFactor * price;
+                        simTotalGridCost += simNetGrid * consFactor * price;
+                    }
+                });
+
+                // Populate panel
+                document.getElementById('sim-result').classList.remove('hidden');
+                document.getElementById('sim-detail-circuit').textContent = getCircuitDisplayName(simCircuit);
+                document.getElementById('sim-detail-offset').textContent = formatSimOffset(simOffsetMinutes);
+                document.getElementById('sim-detail-kwh').textContent = circuitOrigKWh.toFixed(2) + ' kWh';
+
+                // Per-slot table rows
+                const tbody = document.getElementById('sim-detail-tbody');
+                const colorDots = { bleu: '#3b82f6', blanc: '#94a3b8', rouge: '#ef4444' };
+                const colorLabels = { bleu: 'Bleu', blanc: 'Blanc', rouge: 'Rouge' };
+                const fmtDiff = v => (v <= -0.005 ? '' : '+') + v.toFixed(2) + ' €';
+                const diffCol = v => v <= -0.005 ? '#4ade80' : v >= 0.005 ? '#f87171' : '#94a3b8';
+
+                if (tempoEnabled) {
+                    tbody.innerHTML = SLOT_KEYS
+                        .filter(k => origSlots[k].kWh > 0.001 || simSlots[k].kWh > 0.001)
+                        .map(k => {
+                            const [clr, per] = k.split('_');
+                            const d = simSlots[k].cost - origSlots[k].cost;
+                            return `<tr class="border-b border-slate-800/30">
+                                <td class="py-1"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${colorDots[clr]};margin-right:4px;vertical-align:middle"></span>${colorLabels[clr]} ${per.toUpperCase()} <span class="text-slate-600">(${TEMPO_TARIFS[clr][per].toFixed(4)}€)</span></td>
+                                <td class="py-1 text-right text-slate-300">${origSlots[k].kWh.toFixed(2)} kWh · ${origSlots[k].cost.toFixed(2)} €</td>
+                                <td class="py-1 text-right text-violet-300">${simSlots[k].kWh.toFixed(2)} kWh · ${simSlots[k].cost.toFixed(2)} €</td>
+                                <td class="py-1 text-right" style="color:${diffCol(d)}">${fmtDiff(d)}</td>
+                            </tr>`;
+                        }).join('');
+                } else {
+                    const d = simTotalGridCost - origTotalGridCost;
+                    tbody.innerHTML = `<tr class="border-b border-slate-800/30">
+                        <td class="py-1 text-slate-400">Tarif fixe</td>
+                        <td class="py-1 text-right text-slate-300">${origTotalGridCost.toFixed(2)} €</td>
+                        <td class="py-1 text-right text-violet-300">${simTotalGridCost.toFixed(2)} €</td>
+                        <td class="py-1 text-right" style="color:${diffCol(d)}">${fmtDiff(d)}</td>
+                    </tr>`;
+                }
+
+                // Solar row
+                const solarRow = document.getElementById('sim-solar-row');
+                if (solarData) {
+                    solarRow.classList.remove('hidden');
+                    document.getElementById('sim-solar-orig').textContent = origSolarCovKWh.toFixed(2) + ' kWh';
+                    document.getElementById('sim-solar-sim').textContent = simSolarCovKWh.toFixed(2) + ' kWh';
+                    const sd = simSolarCovKWh - origSolarCovKWh;
+                    const sdEl = document.getElementById('sim-solar-diff');
+                    sdEl.textContent = (sd > 0 ? '+' : '') + sd.toFixed(2) + ' kWh';
+                    sdEl.style.color = sd > 0.001 ? '#4ade80' : sd < -0.001 ? '#f87171' : '#94a3b8';
+                } else {
+                    solarRow.classList.add('hidden');
+                }
+
+                // Total row
+                document.getElementById('sim-total-orig').textContent = origTotalGridCost.toFixed(2) + ' €';
+                document.getElementById('sim-total-sim').textContent = simTotalGridCost.toFixed(2) + ' €';
+                const td = simTotalGridCost - origTotalGridCost;
+                const tdEl = document.getElementById('sim-total-diff');
+                tdEl.textContent = (td <= -0.005 ? '' : '+') + td.toFixed(2) + ' €';
+                tdEl.style.color = diffCol(td);
+            } else {
+                document.getElementById('sim-result').classList.add('hidden');
+            }
+
+            // Build stats table data
+            const grandTotal = Object.values(circuitTotals).reduce((s,v) => s+v, 0);
+            const tableData = activeCircuits.map(c => {
+                const values = visibleData.map(row => getCircuitValue(row, c));
+                const total = circuitTotals[c];
+                return {
+                    name: getCircuitDisplayName(c),
+                    fullName: c,
+                    color: getCircuitColor(c),
+                    min: Math.min(...values),
+                    avg: total / values.length,
+                    max: Math.max(...values),
+                    total: total * consFactor,
+                    pct: grandTotal > 0 ? (total / grandTotal * 100) : 0,
+                    cost: circuitCosts[c] || 0
+                };
+            });
+            renderStatsTable(tableData);
+        }
+
+        // ─── Stats Table ───
+        function renderStatsTable(data) {
+            const tbody = document.getElementById('stats-table-body');
+            if (!data || data.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="8" class="px-3 py-4 text-center text-slate-500">Aucun circuit sélectionné</td></tr>';
+                return;
+            }
+
+            // Show/hide cost column based on mode
+            const costHeader = document.getElementById('cost-col-header');
+            if (costHeader) costHeader.style.display = tempoEnabled || !document.getElementById('tempo-toggle')?.checked ? '' : 'none';
+
+            // Sort
+            const { col, asc } = tableSortState;
+            data.sort((a, b) => {
+                let va = a[col], vb = b[col];
+                if (typeof va === 'string') { va = va.toLowerCase(); vb = vb.toLowerCase(); }
+                return asc ? (va > vb ? 1 : -1) : (va < vb ? 1 : -1);
+            });
+
+            // Update sort arrows
+            ['name','min','avg','max','total','pct','cost'].forEach(c => {
+                const el = document.getElementById('sort-' + c);
+                if (el) {
+                    el.className = 'sort-arrow' + (c === col ? ' active' : '');
+                    el.textContent = (c === col) ? (asc ? '▲' : '▼') : '▲';
+                }
+            });
+
+            const maxTotal = Math.max(...data.map(d => d.total));
+            const maxCost = Math.max(...data.map(d => d.cost));
+
+            tbody.innerHTML = data.map(d => `
+                <tr class="border-b border-slate-800/50 hover:bg-slate-800/30 transition">
+                    <td class="px-3 py-2.5">
+                        <div class="flex items-center gap-2">
+                            <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background:${d.color}"></span>
+                            <span class="font-medium">${d.name}</span>
+                        </div>
+                    </td>
+                    <td class="px-3 py-2.5 text-right font-mono text-xs">${d.min.toFixed(3)}</td>
+                    <td class="px-3 py-2.5 text-right font-mono text-xs">${d.avg.toFixed(3)}</td>
+                    <td class="px-3 py-2.5 text-right font-mono text-xs text-red-400">${d.max.toFixed(3)}</td>
+                    <td class="px-3 py-2.5 text-right font-mono text-xs font-semibold">${d.total.toFixed(3)}</td>
+                    <td class="px-3 py-2.5 text-right font-mono text-xs">${d.pct.toFixed(1)}%</td>
+                    <td class="px-3 py-2.5 text-right font-mono text-xs font-semibold text-emerald-400">${d.cost.toFixed(2)} €</td>
+                    <td class="px-3 py-2.5 w-32">
+                        <div class="h-2 bg-slate-800 rounded-full overflow-hidden">
+                            <div class="h-full rounded-full transition-all" style="width:${maxTotal > 0 ? (d.total/maxTotal*100) : 0}%;background:${d.color}"></div>
+                        </div>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function sortTable(col) {
+            if (tableSortState.col === col) {
+                tableSortState.asc = !tableSortState.asc;
+            } else {
+                tableSortState.col = col;
+                tableSortState.asc = col === 'name';
+            }
+            updateStats();
+        }
+
+        // ─── Chart Visibility ───
+        function updateChartVisibility() {
+            if (!currentData) return;
+            const selected = {};
+            currentData.subCircuits.forEach(c => {
+                selected[getCircuitLegendName(c)] = selectedCircuits.has(c);
+            });
+            // Also handle comparison series visibility + comparisonView filter
+            if (comparisonOffset > 0) {
+                currentData.subCircuits.forEach(c => {
+                    // comparisonView 2 = J-1 seul → masquer les courbes actuelles
+                    if (comparisonView === 2) selected[getCircuitLegendName(c)] = false;
+                    // comparisonView 1 = actuel seul → masquer les J-1
+                    selected[getCircuitLegendName(c) + ' (J-1)'] = comparisonView !== 1 && selectedCircuits.has(c);
+                });
+            }
+
+            // Solar series always visible
+            if (solarData) {
+                selected['☀ Production Solaire'] = true;
+                selected['⚡ Consommation Totale'] = true;
+            }
+            // Sim series always visible
+            if (simMode && simCircuit) {
+                selected[getCircuitLegendName(simCircuit) + ' ↔ simulé'] = true;
+            }
+
+            timelineChart?.setOption({ legend: { selected } });
+            pieChart?.setOption({ legend: { selected } });
+
+            updateStats();
+            renderPie();
+        }
+
+        // ─── Render Charts ───
+        function renderCharts() {
+            renderTimeline();
+            renderPie();
+            renderPhases();
+            updateChartVisibility();
+        }
+
+        function renderTimeline() {
+            if (!timelineChart) {
+                timelineChart = echarts.init(document.getElementById('timeline-chart'), 'dark');
+
+                timelineChart.getZr().on('mousemove', function(e) {
+                    const pointInGrid = [e.offsetX, e.offsetY];
+                    if (timelineChart.containPixel('grid', pointInGrid)) {
+                        currentMouseYValue = timelineChart.convertFromPixel('grid', pointInGrid)[1];
+                    } else {
+                        currentMouseYValue = null;
+                    }
+                });
+                timelineChart.getZr().on('mouseout', function() {
+                    currentMouseYValue = null;
+                    hoveredSeriesName = null;
+                    document.getElementById('hover-panel').classList.add('hidden');
+                });
+            }
+
+            const activeCircuits = currentData.subCircuits;
+
+            // Build main series
+            const series = activeCircuits.map((c, i) => {
+                let data;
+                if (isNormalized) {
+                    data = currentData.data.map(d => {
+                        const rowTotal = activeCircuits.reduce((s, cc) => s + (getCircuitValue(d, cc) || 0), 0);
+                        const val = getCircuitValue(d, c) || 0;
+                        return rowTotal > 0 ? parseFloat((val / rowTotal * 100).toFixed(2)) : 0;
+                    });
+                } else {
+                    data = currentData.data.map(d => getCircuitValue(d, c));
+                }
+                return {
+                    name: getCircuitLegendName(c),
+                    type: 'line',
+                    stack: isStacked ? 'total' : '',
+                    areaStyle: isStacked ? { opacity: 0.5 } : { opacity: 0 },
+                    emphasis: { focus: 'series' },
+                    showSymbol: false,
+                    lineStyle: { width: 1.5 },
+                    data: data
+                };
+            });
+
+            // Comparison series (J-1 or S-1)
+            if (comparisonOffset > 0) {
+                const offsetPoints = computeOffsetPoints(comparisonOffset);
+                if (offsetPoints > 0) {
+                    activeCircuits.forEach((c, i) => {
+                        const originalData = currentData.data.map(d => getCircuitValue(d, c));
+                        const shiftedData = new Array(originalData.length).fill(null);
+                        for (let j = offsetPoints; j < originalData.length; j++) {
+                            shiftedData[j] = originalData[j - offsetPoints];
+                        }
+                        const suffix = ' (J-1)';
+                        series.push({
+                            name: getCircuitLegendName(c) + suffix,
+                            type: 'line',
+                            stack: '',
+                            areaStyle: { opacity: 0 },
+                            emphasis: { focus: 'series' },
+                            showSymbol: false,
+                            lineStyle: { width: 1, type: 'dashed', opacity: 0.5 },
+                            itemStyle: { color: PALETTE[i % PALETTE.length] },
+                            data: shiftedData
+                        });
+                    });
+                }
+            }
+
+            // Simulation series
+            if (simMode && simCircuit && simOffsetMinutes !== 0) {
+                const simColor = getCircuitColor(simCircuit);
+                // Dim the original series and tag it with id for partial updates
+                const origIdx = series.findIndex(s => s.name === getCircuitLegendName(simCircuit));
+                if (origIdx >= 0) {
+                    series[origIdx].id = 'sim-original';
+                    series[origIdx].lineStyle = { width: 1, color: simColor, opacity: 0.2 };
+                    series[origIdx].areaStyle = { opacity: 0 };
+                }
+                // Add shifted (simulated) series with id for partial updates
+                series.push({
+                    id: 'sim-shifted',
+                    name: getCircuitLegendName(simCircuit) + ' ↔ simulé',
+                    type: 'line',
+                    stack: '',
+                    areaStyle: { opacity: 0.15, color: simColor },
+                    showSymbol: false,
+                    lineStyle: { width: 2.5, type: 'dashed', color: simColor },
+                    itemStyle: { color: simColor },
+                    z: 12,
+                    data: getSimShiftedData(simCircuit, simOffsetMinutes / 60)
+                });
+            }
+
+            // Solar + Total consumption series
+            if (solarData && !isNormalized) {
+                // Total consumption (sum of selected circuits)
+                series.push({
+                    name: '⚡ Consommation Totale',
+                    type: 'line',
+                    stack: '',
+                    areaStyle: { opacity: 0 },
+                    emphasis: { focus: 'series' },
+                    showSymbol: false,
+                    lineStyle: { width: 2.5, color: '#94a3b8', type: 'dashed' },
+                    itemStyle: { color: '#94a3b8' },
+                    z: 10,
+                    data: currentData.data.map(d => {
+                        return Array.from(selectedCircuits).reduce((s, c) => s + (getCircuitValue(d, c) || 0), 0);
+                    })
+                });
+                // Solar production
+                series.push({
+                    name: '☀ Production Solaire',
+                    type: 'line',
+                    stack: '',
+                    areaStyle: { opacity: 0.15, color: '#fbbf24' },
+                    emphasis: { focus: 'series' },
+                    showSymbol: false,
+                    lineStyle: { width: 2.5, color: '#fbbf24' },
+                    itemStyle: { color: '#fbbf24' },
+                    z: 11,
+                    data: currentData.timeLabels.map(t => getSolarValueAt(t))
+                });
+            }
+
+            // Attach Tempo HC/HP visual bands to a dedicated ghost series (never hidden)
+            const tempoAreas = buildTempoMarkAreas();
+            if (tempoAreas.length > 0) {
+                series.unshift({
+                    name: '__tempo_bands',
+                    type: 'line',
+                    data: currentData.timeLabels.map(() => null),
+                    silent: true,
+                    showSymbol: false,
+                    lineStyle: { width: 0, opacity: 0 },
+                    z: 0,
+                    markArea: { silent: true, data: tempoAreas }
+                });
+            }
+
+            const option = {
+                backgroundColor: 'transparent',
+                color: PALETTE,
+                tooltip: {
+                    trigger: 'axis',
+                    axisPointer: { type: 'cross' },
+                    backgroundColor: 'rgba(15, 23, 42, 0.95)',
+                    borderColor: 'rgba(255, 255, 255, 0.1)',
+                    textStyle: { color: '#f8fafc', fontSize: 12 },
+                    padding: 0,
+                    extraCssText: 'opacity:0;pointer-events:none;width:1px;height:1px;overflow:hidden;min-width:0;padding:0;border:none;',
+                    formatter: function(params) {
+                        // Separate solar/total/comparison from circuit series
+                        const solarParam = params.find(p => p.seriesName === '☀ Production Solaire');
+                        const totalConsParam = params.find(p => p.seriesName === '⚡ Consommation Totale');
+                        let mainParams = params.filter(p =>
+                            !p.seriesName.includes('(J-1)') && !p.seriesName.includes('(S-1)')
+                            && p.seriesName !== '☀ Production Solaire'
+                            && p.seriesName !== '⚡ Consommation Totale'
+                        );
+                        let compParams = params.filter(p => p.seriesName.includes('(J-1)') || p.seriesName.includes('(S-1)'));
+
+                        let sortedParams = [...mainParams].sort((a, b) => (b.value || 0) - (a.value || 0));
+                        const total = sortedParams.reduce((s, p) => s + (parseFloat(p.value) || 0), 0);
+
+                        // Closest curve detection
+                        let closestSeriesName = null;
+                        if (currentMouseYValue !== null) {
+                            let minDiff = Infinity;
+                            let accumulatedTotal = 0;
+                            mainParams.forEach(p => {
+                                let physicalY = parseFloat(p.value) || 0;
+                                if (isStacked) {
+                                    accumulatedTotal += physicalY;
+                                    physicalY = accumulatedTotal;
+                                }
+                                const diff = Math.abs(physicalY - currentMouseYValue);
+                                if (diff < minDiff) {
+                                    minDiff = diff;
+                                    closestSeriesName = p.seriesName;
+                                }
+                            });
+                        }
+
+                        if (closestSeriesName) {
+                            if (hoveredSeriesName !== closestSeriesName) {
+                                hoveredSeriesName = closestSeriesName;
+                                setTimeout(() => {
+                                    if (timelineChart) {
+                                        timelineChart.dispatchAction({ type: 'downplay' });
+                                        timelineChart.dispatchAction({ type: 'highlight', seriesName: hoveredSeriesName });
+                                    }
+                                }, 0);
+                            }
+                        } else {
+                            hoveredSeriesName = null;
+                        }
+
+                        const unitLabel = isNormalized ? '%' : 'kW';
+                        let html = `<div style="font-weight:600;color:#94a3b8;border-bottom:1px solid rgba(100,116,139,0.3);padding-bottom:6px;margin-bottom:6px">${formatDateTimeFull(params[0].axisValue)}`;
+                        if (tempoEnabled) {
+                            const ti = getTempoInfo(params[0].axisValue);
+                            const badges = { bleu: '#3b82f6', blanc: '#94a3b8', rouge: '#ef4444' };
+                            const labels = { bleu: 'Bleu', blanc: 'Blanc', rouge: 'Rouge' };
+                            html += ` <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${badges[ti.dayColor]};vertical-align:middle;margin:0 3px"></span>`
+                                  + `<span style="font-size:10px;color:${badges[ti.dayColor]}">${labels[ti.dayColor]} ${ti.isHC ? 'HC' : 'HP'} · ${ti.price.toFixed(4)} €</span>`;
+                        }
+                        html += `</div>`;
+
+                        // Solar summary block at top of tooltip
+                        if (solarData && solarParam != null && totalConsParam != null) {
+                            const solarVal = parseFloat(solarParam.value || 0);
+                            const consVal = parseFloat(totalConsParam.value || 0);
+                            const net = consVal - solarVal;
+                            const netColor = net <= 0 ? '#4ade80' : '#f87171';
+                            const netLabel = net <= 0 ? 'Surplus' : 'Soutirage';
+                            html += `<div style="background:rgba(251,191,36,0.08);border:1px solid rgba(251,191,36,0.2);border-radius:8px;padding:6px 8px;margin-bottom:6px;font-size:11px">`;
+                            html += `<div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:2px"><span style="color:#fbbf24">☀ Production</span><b style="font-family:monospace;color:#fbbf24">${solarVal.toFixed(2)} kW</b></div>`;
+                            html += `<div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:2px"><span style="color:#94a3b8">⚡ Consommation</span><b style="font-family:monospace;color:#94a3b8">${consVal.toFixed(2)} kW</b></div>`;
+                            html += `<div style="display:flex;justify-content:space-between;gap:12px;border-top:1px solid rgba(100,116,139,0.2);padding-top:3px;margin-top:3px"><span style="color:${netColor}">${netLabel}</span><b style="font-family:monospace;color:${netColor}">${Math.abs(net).toFixed(2)} kW</b></div>`;
+                            html += `</div>`;
+                        }
+
+                        html += `<div style="max-height:280px;overflow-y:auto" class="flex flex-col gap-0.5">`;
+
+                        sortedParams.forEach(p => {
+                            const val = parseFloat(p.value || 0).toFixed(2);
+                            const pct = total > 0 ? (parseFloat(p.value || 0) / total * 100).toFixed(0) : 0;
+                            const isHovered = (p.seriesName === hoveredSeriesName);
+                            const bg = isHovered ? 'background:rgba(51,65,85,0.8)' : '';
+                            const weight = isHovered ? 'font-weight:700' : 'opacity:0.8';
+                            const border = isHovered ? `border-left:2px solid ${p.color}` : 'border-left:2px solid transparent';
+
+                            // Find matching comparison value
+                            let compHtml = '';
+                            if (comparisonOffset > 0) {
+                                const suffix = ' (J-1)';
+                                const compP = compParams.find(cp => cp.seriesName === p.seriesName + suffix);
+                                if (compP && compP.value != null) {
+                                    const compVal = parseFloat(compP.value).toFixed(2);
+                                    const diff = parseFloat(p.value || 0) - parseFloat(compP.value);
+                                    const diffSign = diff >= 0 ? '+' : '';
+                                    const diffColor = diff >= 0 ? '#f87171' : '#4ade80';
+                                    compHtml = `<span style="color:${diffColor};font-size:10px;margin-left:4px">${diffSign}${diff.toFixed(2)}</span>`;
+                                }
+                            }
+
+                            html += `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:12px;padding:3px 6px;border-radius:0 4px 4px 0;${bg};${weight};${border}">
+                                <div style="display:flex;align-items:center;gap:6px">
+                                    ${p.marker} <span style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${p.seriesName}">${p.seriesName.replace(EMPORIA_CATEGORIES, '') || p.seriesName}</span>
+                                </div>
+                                <div style="display:flex;align-items:center;gap:4px">
+                                    <span style="font-family:monospace">${val} ${unitLabel}</span>
+                                    ${!isNormalized ? `<span style="color:#64748b;font-size:10px">(${pct}%)</span>` : ''}
+                                    ${compHtml}
+                                </div>
+                            </div>`;
+                        });
+                        html += `</div>`;
+
+                        if (!isNormalized) {
+                            html += `<div style="border-top:1px solid rgba(100,116,139,0.3);margin-top:6px;padding-top:6px;display:flex;justify-content:space-between;font-size:13px;font-weight:600">
+                                <span>Total</span><span style="font-family:monospace">${total.toFixed(2)} ${unitLabel}</span>
+                            </div>`;
+                        }
+                        // Mirror content to the fixed hover panel, positioned just right of the chart
+                        const panel = document.getElementById('hover-panel');
+                        if (panel) {
+                            panel.innerHTML = html;
+                            panel.classList.remove('hidden');
+                            const cr = document.getElementById('timeline-chart').getBoundingClientRect();
+                            const panelH = panel.offsetHeight || 400;
+                            const gap = 10;
+                            let left = cr.right + gap;
+                            // If not enough room, overlap the chart's right edge
+                            if (left + 340 > window.innerWidth) left = window.innerWidth - 340 - gap;
+                            const top = Math.max(8, Math.min(
+                                cr.top + (cr.height / 2) - (panelH / 2),
+                                window.innerHeight - panelH - 8
+                            ));
+                            panel.style.left = left + 'px';
+                            panel.style.top = top + 'px';
+                        }
+                        return html;
+                    }
+                },
+                legend: { show: false },
+                grid: { left: '3%', right: '4%', bottom: '15%', containLabel: true },
+                xAxis: {
+                    type: 'category',
+                    boundaryGap: false,
+                    data: currentData.timeLabels,
+                    axisLabel: {
+                        color: '#94a3b8',
+                        formatter: formatDateTime
+                    }
+                },
+                yAxis: {
+                    type: 'value',
+                    name: isNormalized ? '%' : 'kW',
+                    max: isNormalized ? 100 : undefined,
+                    axisLabel: { color: '#94a3b8' },
+                    splitLine: { lineStyle: { color: 'rgba(255,255,255,0.05)' } }
+                },
+                dataZoom: [{ type: 'inside', start: 0, end: 100, zoomOnMouseWheel: false, moveOnMouseWheel: false }, { type: 'slider' }],
+                series: series
+            };
+
+            // Preserve current zoom state across re-renders
+            let savedZoom = null;
+            try {
+                const z = timelineChart.getOption()?.dataZoom?.[0];
+                if (z) savedZoom = { startValue: z.startValue, endValue: z.endValue, start: z.start, end: z.end };
+            } catch(e) {}
+
+            timelineChart.setOption(option, true);
+
+            if (savedZoom) {
+                timelineChart.dispatchAction({
+                    type: 'dataZoom',
+                    ...(savedZoom.startValue !== undefined
+                        ? { startValue: savedZoom.startValue, endValue: savedZoom.endValue }
+                        : { start: savedZoom.start, end: savedZoom.end })
+                });
+            }
+
+            timelineChart.off('datazoom');
+            timelineChart.on('datazoom', () => {
+                updateStats();
+                renderPie();
+                const selected = {};
+                currentData.subCircuits.forEach(c => {
+                    selected[getCircuitLegendName(c)] = selectedCircuits.has(c);
+                });
+                if (comparisonOffset > 0) {
+                    currentData.subCircuits.forEach(c => {
+                        const suffix = ' (J-1)';
+                        selected[getCircuitLegendName(c) + suffix] = selectedCircuits.has(c);
+                    });
+                }
+                pieChart?.setOption({ legend: { selected } });
+            });
+        }
+
+        function computeOffsetPoints(offsetDays) {
+            if (!currentData || currentData.timeLabels.length < 2) return 0;
+            const t0 = new Date(currentData.timeLabels[0]).getTime();
+            const t1 = new Date(currentData.timeLabels[1]).getTime();
+            if (isNaN(t0) || isNaN(t1) || t1 === t0) return 0;
+            const intervalMs = t1 - t0;
+            return Math.round((offsetDays * 24 * 3600000) / intervalMs);
+        }
+
+        function renderPie() {
+            if (!pieChart) pieChart = echarts.init(document.getElementById('pie-chart'), 'dark');
+
+            const visibleData = getEffectiveVisibleData();
+            // Map legend name → display name for formatters
+            const nameMap = {};
+            currentData.subCircuits.forEach(c => { nameMap[getCircuitLegendName(c)] = getCircuitDisplayName(c); });
+
+            const isMin = visibleData.length > 0 && visibleData[0][currentData.headers[0]].includes(':');
+            const consFactor = isMin ? (1/60) : 1;
+
+            const pieData = currentData.subCircuits.map((c, i) => {
+                const total = visibleData.reduce((sum, row) => sum + (getCircuitValue(row, c) || 0), 0) * consFactor;
+                return { name: getCircuitLegendName(c), value: parseFloat(total.toFixed(3)), itemStyle: { color: PALETTE[i % PALETTE.length] } };
+            }).filter(d => d.value > 0).sort((a,b) => b.value - a.value);
+
+            let option;
+            if (isPieMode) {
+                option = {
+                    backgroundColor: 'transparent',
+                    tooltip: {
+                        trigger: 'item',
+                        backgroundColor: 'rgba(15, 23, 42, 0.95)',
+                        borderColor: 'rgba(255, 255, 255, 0.1)',
+                        textStyle: { color: '#f8fafc', fontSize: 12 },
+                        formatter: p => `${nameMap[p.name] || p.name}: ${p.value} kWh (${p.percent.toFixed(1)}%)`
+                    },
+                    legend: { show: false },
+                    series: [{
+                        name: 'Consommation',
+                        type: 'pie',
+                        radius: ['40%', '70%'],
+                        avoidLabelOverlap: false,
+                        itemStyle: { borderRadius: 10, borderColor: '#1e293b', borderWidth: 2 },
+                        label: { show: false },
+                        labelLine: { show: false },
+                        emphasis: { label: { show: true, fontSize: 13, fontWeight: 'bold',
+                            formatter: p => `${nameMap[p.name] || p.name}\n${p.percent.toFixed(1)}%` } },
+                        data: pieData
+                    }]
+                };
+            } else {
+                // Horizontal bar chart
+                option = {
+                    backgroundColor: 'transparent',
+                    tooltip: {
+                        trigger: 'axis',
+                        axisPointer: { type: 'shadow' },
+                        backgroundColor: 'rgba(15, 23, 42, 0.95)',
+                        borderColor: 'rgba(255, 255, 255, 0.1)',
+                        textStyle: { color: '#f8fafc', fontSize: 12 },
+                        formatter: function(params) {
+                            const p = params[0];
+                            const total = pieData.reduce((s, d) => s + d.value, 0);
+                            const pct = total > 0 ? (p.value / total * 100).toFixed(1) : 0;
+                            const label = nameMap[pieData[p.dataIndex]?.name] || p.name;
+                            return `${label}<br/><b>${p.value.toFixed(3)}</b> kWh (${pct}%)`;
+                        }
+                    },
+                    legend: { show: false },
+                    grid: { left: '3%', right: '10%', top: '3%', bottom: '3%', containLabel: true },
+                    xAxis: {
+                        type: 'value',
+                        axisLabel: { color: '#94a3b8', fontSize: 10 },
+                        splitLine: { lineStyle: { color: 'rgba(255,255,255,0.05)' } }
+                    },
+                    yAxis: {
+                        type: 'category',
+                        data: pieData.map(d => nameMap[d.name] || d.name),
+                        inverse: true,
+                        axisLabel: { color: '#cbd5e1', fontSize: 11 }
+                    },
+                    series: [{
+                        type: 'bar',
+                        data: pieData.map(d => ({ value: d.value, itemStyle: d.itemStyle })),
+                        barWidth: '60%',
+                        itemStyle: { borderRadius: [0, 4, 4, 0] },
+                        label: {
+                            show: true,
+                            position: 'right',
+                            formatter: '{c}',
+                            color: '#94a3b8',
+                            fontSize: 10
+                        }
+                    }]
+                };
+            }
+
+            pieChart.setOption(option, true);
+        }
+
+        function renderPhases() {
+            if (!phasesChart) phasesChart = echarts.init(document.getElementById('phases-chart'), 'dark');
+
+            const series = currentData.mains.map((m, i) => ({
+                name: getCircuitLegendName(m),
+                type: 'line',
+                showSymbol: false,
+                lineStyle: { width: 1.5, color: PHASE_COLORS[i] },
+                itemStyle: { color: PHASE_COLORS[i] },
+                data: currentData.data.map(d => getCircuitValue(d, m))
+            }));
+
+            const option = {
+                backgroundColor: 'transparent',
+                tooltip: {
+                    trigger: 'axis',
+                    backgroundColor: 'rgba(15, 23, 42, 0.95)',
+                    borderColor: 'rgba(255, 255, 255, 0.1)',
+                    textStyle: { color: '#f8fafc', fontSize: 12 },
+                    confine: false,
+                    position: function(point, params, dom, rect, size) {
+                        const [viewW, viewH] = size.viewSize;
+                        const [tipW, tipH] = size.contentSize;
+                        const x = viewW - tipW - 16;
+                        const y = Math.max(8, Math.min(point[1] - tipH / 2, viewH - tipH - 8));
+                        return [x, y];
+                    },
+                    formatter: function(params) {
+                        let html = `<div style="font-weight:600;color:#94a3b8;border-bottom:1px solid rgba(100,116,139,0.3);padding-bottom:4px;margin-bottom:4px">${formatDateTimeFull(params[0].axisValue)}</div>`;
+                        params.forEach(p => {
+                            html += `<div style="display:flex;justify-content:space-between;gap:16px;font-size:12px">${p.marker} ${p.seriesName} <b style="font-family:monospace">${parseFloat(p.value||0).toFixed(2)} kW</b></div>`;
+                        });
+                        return html;
+                    }
+                },
+                legend: { textStyle: { color: '#94a3b8' } },
+                grid: { top: '15%', left: '3%', right: '4%', bottom: '5%', containLabel: true },
+                xAxis: {
+                    type: 'category',
+                    data: currentData.timeLabels,
+                    axisLabel: { show: true, color: '#64748b', formatter: formatDateTime, fontSize: 10 }
+                },
+                yAxis: {
+                    type: 'value',
+                    name: 'kW',
+                    axisLabel: { color: '#94a3b8' },
+                    splitLine: { lineStyle: { color: 'rgba(255,255,255,0.05)' } }
+                },
+                series: series
+            };
+
+            phasesChart.setOption(option);
+        }
+
+        // ─── Zoom Controls ───
+        function zoomTo24h() {
+            if (!currentData || !timelineChart) return;
+
+            const totalPoints = currentData.timeLabels.length;
+            const option = timelineChart.getOption();
+            const zoom = option.dataZoom[0];
+
+            let currentStart = Math.round((zoom.startValue !== undefined ? zoom.startValue : zoom.start / 100 * totalPoints));
+            let currentEnd   = Math.round((zoom.endValue   !== undefined ? zoom.endValue   : zoom.end   / 100 * totalPoints));
+            let center = Math.max(0, Math.min(totalPoints - 1, Math.round((currentStart + currentEnd) / 2)));
+
+            let d = new Date(currentData.timeLabels[center]);
+            if (isNaN(d.getTime())) { resetZoom(); return; }
+
+            d.setHours(0, 0, 0, 0);
+            const targetStartMs = d.getTime();
+            let d2 = new Date(d);
+            d2.setDate(d2.getDate() + 1);
+            const targetEndMs = d2.getTime();
+
+            let newStart = -1, newEnd = -1;
+            for (let i = 0; i < totalPoints; i++) {
+                const ms = new Date(currentData.timeLabels[i]).getTime();
+                if (newStart === -1 && ms >= targetStartMs) newStart = i;
+                if (ms < targetEndMs) newEnd = i;
+                if (ms >= targetEndMs) break;
+            }
+
+            if (newStart === -1) newStart = 0;
+            if (newEnd === -1) newEnd = totalPoints - 1;
+
+            timelineChart.dispatchAction({ type: 'dataZoom', startValue: newStart, endValue: newEnd });
+        }
+
+        function zoomToHours(hours) {
+            if (!currentData || !timelineChart) return;
+
+            const totalPoints = currentData.timeLabels.length;
+            const option = timelineChart.getOption();
+            const zoom = option.dataZoom[0];
+
+            let currentStart = Math.round((zoom.startValue !== undefined ? zoom.startValue : zoom.start / 100 * totalPoints));
+            let currentEnd   = Math.round((zoom.endValue   !== undefined ? zoom.endValue   : zoom.end   / 100 * totalPoints));
+            let centerIdx = Math.round((currentStart + currentEnd) / 2);
+            centerIdx = Math.max(0, Math.min(totalPoints - 1, centerIdx));
+
+            const centerMs = new Date(currentData.timeLabels[centerIdx]).getTime();
+            if (isNaN(centerMs)) { resetZoom(); return; }
+
+            const halfSpanMs = hours * 3600000 / 2;
+            const targetStartMs = centerMs - halfSpanMs;
+            const targetEndMs = centerMs + halfSpanMs;
+
+            let newStart = 0, newEnd = totalPoints - 1;
+            for (let i = 0; i < totalPoints; i++) {
+                const ms = new Date(currentData.timeLabels[i]).getTime();
+                if (ms >= targetStartMs) { newStart = i; break; }
+            }
+            for (let i = totalPoints - 1; i >= 0; i--) {
+                const ms = new Date(currentData.timeLabels[i]).getTime();
+                if (ms <= targetEndMs) { newEnd = i; break; }
+            }
+
+            timelineChart.dispatchAction({ type: 'dataZoom', startValue: newStart, endValue: newEnd });
+        }
+
+        function resetZoom() {
+            if (!timelineChart) return;
+            timelineChart.dispatchAction({ type: 'dataZoom', start: 0, end: 100 });
+        }
+
+        // ─── CSV Download ───
+        function downloadVisibleData() {
+            if (!currentData || selectedCircuits.size === 0) {
+                alert('Aucun appareil sélectionné.');
+                return;
+            }
+
+            const visibleData = getVisibleDataSlice();
+
+            selectedCircuits.forEach(c => {
+                const headerKey = currentData.headers[currentData.circuits.indexOf(c) + 1];
+                const deviceName = c.replace(/Beauvallon-/, '')
+                                    .replace(/[^a-zA-Z0-9\u00C0-\u024F _-]/g, '')
+                                    .trim()
+                                    .replace(/\s+/g, '_');
+
+                const rows = [['Timestamp', headerKey]];
+                visibleData.forEach(row => {
+                    rows.push([row[currentData.headers[0]], row[headerKey] ?? '']);
+                });
+
+                const csvContent = rows.map(r => r.join(',')).join('\r\n');
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const url  = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href     = url;
+                link.download = `${deviceName}.csv`;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+            });
+        }
+
+        // ─── Resize ───
+        window.onresize = () => {
+            timelineChart?.resize();
+            pieChart?.resize();
+            phasesChart?.resize();
+        };
+
+        // ─── Keyboard Navigation ───
+        let isHoveringChart = false;
+        const timelineDom = document.getElementById('timeline-chart');
+
+        timelineDom.addEventListener('mouseenter', () => isHoveringChart = true);
+        timelineDom.addEventListener('mouseleave', () => isHoveringChart = false);
+        timelineDom.addEventListener('wheel', (e) => { window.scrollBy(0, e.deltaY); }, { capture: true, passive: true });
+
+        window.addEventListener('keydown', (e) => {
+            // Help overlay toggle
+            if (e.key === '?' && !isHoveringChart) {
+                e.preventDefault();
+                toggleHelp();
+                return;
+            }
+
+            if (!isHoveringChart || !currentData || !timelineChart) return;
+
+            if (e.key === 'Enter') {
+                if (hoveredSeriesName) {
+                    e.preventDefault();
+                    const targetCircuit = currentData.subCircuits.find(c => getCircuitLegendName(c) === hoveredSeriesName);
+                    if (targetCircuit) {
+                        selectedCircuits.clear();
+                        selectedCircuits.add(targetCircuit);
+                        persistSelection();
+                        renderFilters();
+                        updateChartVisibility();
+                    }
+                }
+                return;
+            }
+
+            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+                e.preventDefault();
+                const option = timelineChart.getOption();
+                const zoom = option.dataZoom[0];
+                const span = zoom.end - zoom.start;
+
+                let newStart = zoom.start;
+                let newEnd = zoom.end;
+
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                    const step = e.shiftKey ? span : (span * 0.1);
+                    if (e.key === 'ArrowLeft') { newStart -= step; newEnd -= step; }
+                    else { newStart += step; newEnd += step; }
+                    if (newStart < 0) { newEnd -= newStart; newStart = 0; }
+                    if (newEnd > 100) { newStart -= (newEnd - 100); newEnd = 100; }
+                } else {
+                    const zoomFactor = 0.1;
+                    const zoomStep = span * zoomFactor;
+                    const center = (zoom.start + zoom.end) / 2;
+                    if (e.key === 'ArrowUp') { newStart += zoomStep; newEnd -= zoomStep; }
+                    else { newStart -= zoomStep; newEnd += zoomStep; }
+                    if (newEnd - newStart < 1) { newStart = center - 0.5; newEnd = center + 0.5; }
+                }
+
+                timelineChart.dispatchAction({
+                    type: 'dataZoom',
+                    start: Math.max(0, newStart),
+                    end: Math.min(100, newEnd)
+                });
+            }
+        });
+    </script>
+</body>
+</html>

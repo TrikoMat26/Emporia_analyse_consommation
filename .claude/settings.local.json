@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:www.api-couleur-tempo.fr)",
+      "WebFetch(domain:www.jechange.fr)",
+      "WebFetch(domain:www.kelwatt.fr)",
+      "WebFetch(domain:www.totalenergies.fr)",
+      "WebFetch(domain:fr.wikipedia.org)",
+      "Read(//c/Users/kriko/**)",
+      "Bash(mv \"C:/Users/kriko/Downloads/Emporia\" \"C:/Users/kriko/GitHub/Emporia\")"
+    ]
+  }
+}
